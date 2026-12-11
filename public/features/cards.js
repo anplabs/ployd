@@ -1,12 +1,13 @@
 /* Ployd — cards. No build step: native ES module. */
 import { agentBadge, api, elapsedSince, esc, fmtDuration, modelClass, toast } from '../core/api.js';
-import { icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, state } from '../core/state.js';
+import { icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, sharesWorktree, state } from '../core/state.js';
 import { openContextMenu, openGroomingContextMenu, showContextMenu } from './context-menu.js';
 import { stopTask } from './dnd.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
 import { orchestrationCoreActions } from './permissions.js';
 import { prChipHtml, refreshPr } from './pr.js';
 import { openTaskTerminal } from './terminal.js';
+import { worktreeOfTask } from './worktrees.js';
 
 
 // The 1-5 mergeable grade the Code Review stage assigned (server/reviewer.ts),
@@ -44,6 +45,15 @@ function renderCard(t) {
   // (server/sessionNotify.ts). The label is the session's at creation time.
   if (t.originSessionId) chips.push(`<span class="chip origin-chip" title="Created from the terminal session ${esc(t.originSessionLabel || '')}. Ployd types a one-line notice into it when this task lands.">${icon('terminal')} ${esc(t.originSessionLabel || 'session')}</span>`);
   if (t.resolvingConflicts) chips.push(`<span class="chip conflict-chip" title="Auto-resolving merge conflicts with main">${icon('git-branch')} Resolving Conflicts</span>`);
+  // A card in a worktree workspace: running inside it, or stacked on a branch.
+  const inWt = worktreeOfTask(t);
+  if (inWt && sharesWorktree(t)) chips.push(`<span class="chip worktree-chip" title="Runs inside the worktree ${esc(inWt.name)} and commits on ${esc(inWt.branch)}">${icon('git-fork')} ${esc(inWt.name)}</span>`);
+  // Stacked: its own branch in a worktree workspace, or cut from another card's branch.
+  const stacked = t.useWorktree && t.baseBranch
+    && (inWt || [...state.tasks.values()].some((o) => o.id !== t.id && o.branch === t.baseBranch));
+  if (stacked) {
+    chips.push(`<span class="chip worktree-chip" title="Stacked: cut from ${esc(t.baseBranch)}; its PR targets ${esc(t.baseBranch)}">${icon('layers')} on ${esc(t.baseBranch)}</span>`);
+  }
   if (t.useWorktree) chips.push(`<span class="chip worktree" title="${esc(t.worktreePath || 'worktree on dispatch')}">${icon('git-branch')} ${esc(t.branch || t.branchName || 'worktree')}</span>`);
   // Once a branch exists, prefer its live PR status (color-coded by
   // open/draft/merged/closed via prChipHtml) over the static "will open a

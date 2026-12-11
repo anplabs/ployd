@@ -12,7 +12,7 @@ import { db, save, id, now, readLog, removeLog, getTask, getRepo, getGrooming, g
 import { broadcast, sse } from './bus';
 import { appRoot } from './paths';
 import type { GroomSpec } from './groomer';
-import type { AskSession, Task, Attachment, CustomModel, SessionAgent, Grooming, GroomingTarget, Orchestration, Repo, PublicSettings, WorktreeInfo, TaskAgent } from './types';
+import type { AskSession, Task, Attachment, CustomModel, SessionAgent, Grooming, GroomingTarget, Orchestration, Repo, RepoWorktree, PublicSettings, WorktreeInfo, TaskAgent } from './types';
 import { suggestModel } from './models';
 import * as git from './git';
 import * as runner from './runner';
@@ -43,6 +43,7 @@ import * as resources from './resources';
 import * as taskService from './tasks';
 import * as mcp from './mcp';
 import * as memory from './memory';
+import * as worktrees from './worktrees';
 
 const app = express();
 
@@ -286,6 +287,12 @@ const slugify = framing.slugify;
 
 function err(res: Response, code: number, message: string): void {
   res.status(code).json({ error: message });
+}
+
+// A worktree-workspace refusal carries its own status (server/worktrees.ts);
+// anything else is `fallback`.
+function errFrom(res: Response, e: unknown, fallback = 500): void {
+  err(res, e instanceof worktrees.WorktreeError ? e.code : fallback, (e as Error).message);
 }
 
 
@@ -933,8 +940,11 @@ app.get('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
   const repo = db.repos.find((r) => r.id === req.params.id);
   if (!repo) return err(res, 404, 'Repo not found');
   const entries = await git.listWorktrees(repo.path);
-  const worktrees: WorktreeInfo[] = entries.map((e) => {
-    const task = db.tasks.find((t) => t.worktreePath === e.path);
+  const list: WorktreeInfo[] = entries.map((e) => {
+    // A shared card points at its workspace's checkout without owning it, so it
+    // is never reported as the owner.
+    const task = db.tasks.find((t) => t.worktreePath === e.path && !worktrees.sharesWorktree(t));
+    const ws = worktrees.byPath(repo, e.path);
     return {
       path: e.path,
       branch: e.branch,
@@ -945,9 +955,11 @@ app.get('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
       taskId: task?.id ?? null,
       taskTitle: task?.title ?? null,
       taskStatus: task?.status ?? null,
+      workspaceId: ws?.id ?? null,
+      workspaceName: ws?.name ?? null,
     };
   });
-  res.json({ worktrees });
+  res.json({ worktrees: list });
 });
 
 // Removes a worktree by path, e.g. from the Workspace popover's live list.
@@ -960,8 +972,9 @@ app.post('/api/repos/:id/worktrees/remove', async (req: Request, res: Response) 
   const repo = db.repos.find((r) => r.id === req.params.id);
   if (!repo) return err(res, 404, 'Repo not found');
   const wtPath = String(req.body?.path || '');
+  if (worktrees.byPath(repo, wtPath)) return err(res, 409, 'This worktree is a workspace; remove it from the workspace instead');
   const live = await git.listWorktrees(repo.path);
-  const task = db.tasks.find((t) => t.worktreePath === wtPath && t.repoId === repo.id);
+  const task = db.tasks.find((t) => t.worktreePath === wtPath && t.repoId === repo.id && !worktrees.sharesWorktree(t));
   // Either a worktree git still knows about, or one this server recorded on a
   // task — never a path the client made up. A task-owned path that git no
   // longer lists is stale rather than unknown, and clearing it is exactly what
@@ -980,6 +993,139 @@ app.post('/api/repos/:id/worktrees/remove', async (req: Request, res: Response) 
   } catch (e) {
     err(res, 500, (e as Error).message);
   }
+});
+
+// ---------- worktree workspaces (docs/specs/worktree-workspaces.md) ----------
+
+// The repo + workspace a `/api/repos/:id/worktrees/:wid/...` route acts on, or
+// null after answering 404.
+function workspaceFor(req: Request, res: Response): { repo: Repo; wt: RepoWorktree } | null {
+  const repo = getRepo(req.params.id);
+  if (!repo) { err(res, 404, 'Repo not found'); return null; }
+  const wt = worktrees.find(repo.id, req.params.wid);
+  if (!wt) { err(res, 404, 'Worktree not found'); return null; }
+  return { repo, wt };
+}
+
+// The branches a new worktree workspace can open: local ones (with where each
+// is checked out) and the ones only on origin. `?fetch=1` fetches origin first.
+app.get('/api/repos/:id/worktree-branches', async (req: Request, res: Response) => {
+  const repo = getRepo(req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  let fetchError: string | null = null;
+  if (req.query.fetch === '1') {
+    try { await git.fetchOrigin(repo.path); } catch (e) { fetchError = (e as Error).message; }
+  }
+  const c = await git.branchCandidates(repo.path);
+  const own = new Set(worktrees.list(repo).map((w) => w.branch));
+  const root = path.normalize(repo.path);
+  const cardPaths = new Set(db.tasks.filter((t) => t.repoId === repo.id && t.worktreePath && !worktrees.sharesWorktree(t))
+    .map((t) => path.normalize(t.worktreePath as string)));
+  res.json({
+    current: c.current,
+    local: c.local.map((b) => ({
+      name: b.name,
+      where: own.has(b.name) ? 'workspace'
+        : !b.checkedOutAt ? null
+          : path.normalize(b.checkedOutAt) === root ? 'root'
+            : cardPaths.has(path.normalize(b.checkedOutAt)) ? 'card' : 'worktree',
+      path: b.checkedOutAt,
+    })),
+    remote: c.remote,
+    fetchError,
+  });
+});
+
+// Create a worktree workspace: a new branch cut from `base` (or HEAD), or an
+// existing branch checked out in its own worktree.
+app.post('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
+  const repo = getRepo(req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  try {
+    res.json(await worktrees.create(repo, req.body || {}));
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+app.patch('/api/repos/:id/worktrees/:wid', (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  try {
+    res.json(worktrees.update(found.repo, found.wt, req.body || {}));
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+// Remove the checkout and the record (the branch stays). `force` discards
+// uncommitted changes; without it a dirty checkout is a 409.
+app.delete('/api/repos/:id/worktrees/:wid', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  const force = !!(req.body?.force || req.query.force === '1');
+  try {
+    res.json({ ok: true, ...(await worktrees.remove(found.repo, found.wt, { force, isLive: runner.isRunning })) });
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+// Fast-forward the workspace branch from origin (stacked PRs merged on GitHub).
+app.post('/api/repos/:id/worktrees/:wid/sync', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  try {
+    res.json(await worktrees.sync(found.wt));
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+// Rebase every stacked card onto its parent branch. A conflicting card is left
+// as it was; with autoResolveConflicts on, its session is resumed to fix it,
+// exactly like a PR conflict.
+app.post('/api/repos/:id/worktrees/:wid/restack', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  try {
+    const results = await worktrees.restack(found.wt, runner.isRunning);
+    if (db.settings.autoResolveConflicts) {
+      for (const r of results) {
+        if (r.status !== 'conflict' || atCapacity()) continue;
+        const task = getTask(r.taskId);
+        if (task && conflicts.resolveConflicts(task)) r.reason = `${r.reason || 'conflict'} (resolving it in the card's session)`;
+      }
+    }
+    res.json({ results });
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+app.get('/api/repos/:id/worktrees/:wid/pr', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  res.json(await worktrees.prFor(found.wt));
+});
+
+// Push the workspace branch and open its PR against the workspace's base.
+app.post('/api/repos/:id/worktrees/:wid/pr', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  try {
+    res.json(await worktrees.openPr(found.wt, { draft: !!req.body?.draft }));
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
+app.post('/api/repos/:id/worktrees/:wid/pr/merge', async (req: Request, res: Response) => {
+  const found = workspaceFor(req, res);
+  if (!found) return;
+  const result = await worktrees.mergePr(found.wt);
+  if (!result.ok) return err(res, 502, result.message || 'Could not merge the pull request');
+  res.json({ ok: true, alreadyMerged: !!result.alreadyMerged });
 });
 
 // Resolves the checkout a "work on this here" action targets: the repo root by
@@ -1276,11 +1422,15 @@ app.put('/api/repos/:id/memory', (req: Request, res: Response) => {
 
 // ---------- tasks ----------
 
+// What a card sharing a worktree workspace answers when asked for a PR action:
+// it commits on the workspace branch, so the workspace owns that PR.
+const SHARED_PR_MESSAGE = 'This card works inside a shared worktree; review and merge its PR from the worktree workspace';
+
 app.post('/api/tasks', (req: Request, res: Response) => {
   try {
     res.json(taskService.createTask(req.body));
   } catch (e) {
-    err(res, 400, (e as Error).message);
+    errFrom(res, e, 400);
   }
 });
 
@@ -1817,6 +1967,17 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
   if (!task) return err(res, 404, 'Task not found');
   if (runner.isRunning(task.id)) return err(res, 409, 'Task is running; stop it first');
 
+  // Moving a card into or out of a worktree workspace is allowed only until its
+  // checkout exists (a shared card's path is set again on every dispatch).
+  if ('worktreeId' in req.body) {
+    const checkoutFixed = !!task.worktreePath && !worktrees.sharesWorktree(task);
+    if (!checkoutFixed) {
+      let wt;
+      try { wt = worktrees.resolveInput(task.repoId, req.body.worktreeId); } catch (e) { return errFrom(res, e, 400); }
+      if (worktrees.sharesWorktree(task)) task.worktreePath = null;
+      task.worktreeId = wt ? wt.id : null;
+    }
+  }
   const allowed = ['title', 'prompt', 'agent', 'model', 'permissionMode', 'allowedTools', 'promptPermissions', 'useWorktree', 'branchName', 'baseBranch', 'status', 'addons', 'prDraft', 'autoCodeReview', 'personas', 'autoPersona'] as const;
   for (const key of allowed) {
     if (key in req.body) {
@@ -1846,7 +2007,7 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
           return err(res, 400, `Cannot set status to "${target}" directly (use ${hint} to start that run)`);
         }
         task.status = target;
-      } else if (key === 'useWorktree' && task.worktreePath) {
+      } else if (key === 'useWorktree' && task.worktreePath && !worktrees.sharesWorktree(task)) {
         // worktree already materialized; ignore toggle
       } else if (key === 'branchName') {
         // Branch is fixed once the worktree is materialized; ignore edits after that.
@@ -1863,6 +2024,11 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
         (task as unknown as Record<string, unknown>)[key] = req.body[key];
       }
     }
+  }
+  // A card stacked in a workspace with no base of its own is cut from the
+  // workspace branch, the same default POST /api/tasks applies.
+  if (task.worktreeId && task.useWorktree && !task.worktreePath && !task.baseBranch) {
+    task.baseBranch = worktrees.forTask(task)?.branch || null;
   }
   task.updatedAt = now();
   save();
@@ -1965,6 +2131,8 @@ app.post('/api/tasks/:id/dispatch', async (req: Request, res: Response) => {
     await taskService.dispatchTask(task, req.body && req.body.message ? String(req.body.message) : null);
     res.json(task);
   } catch (e) {
+    // A refusal (a busy shared worktree) leaves the card as it was.
+    if (e instanceof worktrees.WorktreeError) return errFrom(res, e);
     task.status = 'failed';
     task.lastOutcome = 'error';
     task.lastError = (e as Error).message;
@@ -1984,6 +2152,7 @@ app.post('/api/tasks/:id/code-review', async (req: Request, res: Response) => {
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
   if (runner.isRunning(task.id)) return err(res, 409, 'Task is already running');
+  if (worktrees.sharesWorktree(task)) return err(res, 409, SHARED_PR_MESSAGE);
   const { pr } = await github.prForTask(task);
   if (!pr || pr.state !== 'open') return err(res, 409, 'Code Review needs an open pull request');
   if (atCapacity()) return err(res, 409, capacityError());
@@ -2077,7 +2246,8 @@ app.post('/api/tasks/:id/worktree/remove', async (req: Request, res: Response) =
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
   if (runner.isRunning(task.id)) return err(res, 409, 'Stop the task first');
-  if (!task.worktreePath) return res.json({ ...task, leftover: false });
+  // A shared card never owns its checkout: the workspace removes it, not a card.
+  if (!task.worktreePath || worktrees.sharesWorktree(task)) return res.json({ ...task, leftover: false });
   try {
     const { leftover } = await git.removeWorktree(task.repoPath, task.worktreePath);
     task.worktreePath = null;
@@ -2112,7 +2282,8 @@ app.get('/api/tasks/:id/pr', async (req: Request, res: Response) => {
 app.post('/api/tasks/:id/pr/merge', async (req: Request, res: Response) => {
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
-  const result = await github.mergePrForTask(task, db.settings.mergeStrategy);
+  if (worktrees.sharesWorktree(task)) return err(res, 409, SHARED_PR_MESSAGE);
+  const result = await github.mergePrForTask(task, worktrees.mergeStrategyFor(task));
   if (!result.ok) return err(res, 502, result.message || 'Could not merge the pull request');
   res.json({ ok: true, alreadyMerged: !!result.alreadyMerged });
 });
@@ -2126,6 +2297,7 @@ app.post('/api/tasks/:id/merge', async (req: Request, res: Response) => {
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
   if (runner.isRunning(task.id)) return err(res, 409, 'Stop the task first');
+  if (worktrees.sharesWorktree(task)) return err(res, 409, SHARED_PR_MESSAGE);
   if (!task.branch) return err(res, 400, 'Task has no branch to merge');
   const repo = getRepo(task.repoId);
   // repo.branch is only a snapshot from whenever the repo was registered (see

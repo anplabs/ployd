@@ -227,6 +227,29 @@ export interface RepoSettings {
   groomTarget?: GroomingTarget;
 }
 
+// A worktree the developer created from Ployd and keeps open as a place to work
+// (docs/specs/worktree-workspaces.md): cards can run inside it (shared) or stack
+// their own branches on top of it, and terminals open on it. Owned by
+// server/worktrees.ts.
+export interface RepoWorktree {
+  id: string;
+  // Label shown in the UI. Defaults to the branch.
+  name: string;
+  // The branch the worktree checks out.
+  branch: string;
+  // The branch the workspace's own PR targets (the repo's branch at creation
+  // when none was given). null when it could not be read.
+  baseBranch: string | null;
+  // Absolute path of the checkout.
+  path: string;
+  // True when the checkout already existed (made outside Ployd) and was
+  // adopted. Removing the workspace then only forgets it.
+  adopted?: boolean;
+  // Overrides Settings.mergeStrategy for PRs inside this stack.
+  mergeStrategy?: MergeStrategy;
+  createdAt: string;
+}
+
 export interface Repo {
   id: string;
   path: string;
@@ -236,6 +259,9 @@ export interface Repo {
   // Per-workspace defaults, absent until the user configures any (see
   // RepoSettings). Edited only through PATCH /api/repos/:id.
   settings?: RepoSettings;
+  // Worktree workspaces of this repo. Absent until the first one exists, so
+  // old db.json files load unchanged.
+  worktrees?: RepoWorktree[];
 }
 
 // A live worktree on disk for a repo, as reported by `git worktree list`
@@ -251,6 +277,9 @@ export interface WorktreeInfo {
   taskId: string | null;
   taskTitle: string | null;
   taskStatus: TaskStatus | null;
+  // The worktree workspace this checkout is, when it is one.
+  workspaceId: string | null;
+  workspaceName: string | null;
 }
 
 // The fixed board columns a task moves through. The finished-work phase is two
@@ -474,6 +503,13 @@ export interface Task {
   // HEAD — the historical behavior, so leaving it unset changes nothing.
   baseBranch: string | null;
   branch: string | null;
+  // The worktree workspace (RepoWorktree.id) this card belongs to. With
+  // useWorktree off the card runs inside that checkout (shared); with it on the
+  // card stacks its own branch on top (docs/specs/worktree-workspaces.md).
+  worktreeId?: string | null;
+  // The commit a stacked card's branch was cut from, recorded when its worktree
+  // is created. Restack replays only the commits after it.
+  baseSha?: string | null;
   model: string;
   permissionMode: string;
   allowedTools: string;

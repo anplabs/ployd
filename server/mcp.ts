@@ -27,6 +27,7 @@ import { db, save, now, getTask, readLog } from './store';
 import * as runner from './runner';
 import * as permissions from './permissions';
 import * as tasks from './tasks';
+import * as worktrees from './worktrees';
 import * as terminal from './terminal';
 import { broadcast } from './bus';
 import type { Repo, Task } from './types';
@@ -102,6 +103,7 @@ const TOOL_DEFS = [
         status: { type: 'string', description: '"ready" to stage for dispatch, otherwise backlog.' },
         branchName: { type: 'string', description: 'Override the auto-generated worktree branch name.' },
         baseBranch: { type: 'string', description: 'Branch to base the task on (worktree start point, or checked out for a direct run). Defaults to the repo\'s current HEAD.' },
+        worktree_id: { type: 'string', description: 'A worktree workspace of the repo (see list_repos, each repo\'s "worktrees"). With useWorktree false the task runs inside that worktree and commits on its branch; with useWorktree true it stacks its own branch on top, and its PR targets the worktree branch (or baseBranch).' },
         promptPermissions: { type: 'boolean', description: 'Ask before running unapproved tools (default true).' },
         allowedTools: { type: 'string', description: 'Comma/newline list of auto-approved tool patterns.' },
         addons: { type: 'array', items: { type: 'string' }, description: 'Add-on ids (see the board).' },
@@ -145,7 +147,10 @@ const TOOL_DEFS = [
 
 // The board-facing view of a repo (mirrors what the REST /api/state exposes).
 function repoView(r: Repo): unknown {
-  return { id: r.id, name: r.name, path: r.path, branch: r.branch };
+  return {
+    id: r.id, name: r.name, path: r.path, branch: r.branch,
+    worktrees: (r.worktrees || []).map((w) => ({ id: w.id, name: w.name, branch: w.branch, baseBranch: w.baseBranch, path: w.path })),
+  };
 }
 
 // A compact task summary for list_tasks — the hot fields, without the full prompt
@@ -161,6 +166,7 @@ function taskSummary(t: Task): unknown {
     worktreePath: t.worktreePath,
     baseBranch: t.baseBranch,
     branch: t.branch,
+    worktreeId: t.worktreeId ?? null,
     costUsd: t.costUsd,
     runCount: t.runCount,
     lastOutcome: t.lastOutcome,
@@ -232,8 +238,8 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: CallCo
     }
 
     case 'create_task': {
-      const { origin_session: originArg, ...input } = args;
-      return textResult(tasks.createTask(input, resolveOrigin(ctx, originArg)));
+      const { origin_session: originArg, worktree_id: worktreeId, ...input } = args;
+      return textResult(tasks.createTask({ ...input, worktreeId }, resolveOrigin(ctx, originArg)));
     }
 
     case 'dispatch_task': {
@@ -244,7 +250,9 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: CallCo
       try {
         await tasks.dispatchTask(task, args.message != null ? String(args.message) : null);
       } catch (e) {
-        // Mirror the REST dispatch route: a launch failure marks the task failed.
+        // Mirror the REST dispatch route: a refusal (a busy shared worktree)
+        // leaves the task alone; a launch failure marks it failed.
+        if (e instanceof worktrees.WorktreeError) throw e;
         task.status = 'failed';
         task.lastOutcome = 'error';
         task.lastError = (e as Error).message;

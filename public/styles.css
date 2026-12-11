@@ -810,6 +810,41 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .workspace-switcher[aria-expanded="true"] { background: var(--bg-hover); }
 .workspace-switcher-caret { display: inline-flex; color: var(--text-dim); flex: none; }
 .workspace-switcher-caret .icon { width: 15px; height: 15px; }
+/* Checkout scope (features/worktrees.js): "Repo root" or a worktree. Quiet
+   until a worktree is in front, then it takes the accent so the scope is never
+   mistaken for the whole project. */
+.checkout-switcher {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 220px;
+  padding: 3px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-pill);
+  background: none; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer;
+}
+.checkout-switcher #worktree-switcher-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checkout-switcher .icon { width: 13px; height: 13px; flex: none; }
+.checkout-switcher:hover,
+.checkout-switcher[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
+.checkout-switcher.scoped { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.quick-menu-item.active .quick-menu-item-label { font-weight: 600; }
+.quick-menu-item.active > .icon { color: var(--accent); }
+
+/* The open worktree's branch, PR and actions, under the workspace header. */
+.worktree-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 28px 6px; padding: 6px 8px 6px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+  background: var(--bg-raised); font-size: 12.5px;
+}
+.worktree-bar.hidden { display: none; }
+.worktree-bar-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.worktree-bar-name strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.worktree-bar-name .icon { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.worktree-bar-branches { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.worktree-bar-spacer { flex: 1; }
+.worktree-bar .btn { min-height: 28px; padding: 4px 9px; font-size: 12px; }
+.worktree-bar .btn.icon { padding: 4px 7px; }
+.worktree-bar .muted { color: var(--text-dim); }
+
+/* A card's link to its worktree: shared (runs inside it) or stacked on a branch. */
+.chip.worktree-chip .icon { width: 12px; height: 12px; }
 .ws-popover {
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 60;
   width: min(340px, 88vw); max-height: min(60vh, 440px);
@@ -998,6 +1033,37 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .sb-session:hover, .sb-session.active { color: var(--text); }
 .sb-session-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-session-note { flex: none; font-size: 11px; color: var(--text-dim); }
+/* A worktree workspace under its project (features/worktrees.js). */
+.sb-worktree-icon { display: inline-flex; flex: none; color: var(--text-dim); }
+.sb-worktree-icon .icon { width: 13px; height: 13px; }
+.sb-worktree.active .sb-worktree-icon { color: var(--accent); }
+/* A worktree is a small tree: its row (a fold twisty, the scope button and a
+   hover "new task"), then its cards, with a stacked card indented under the
+   card it builds on, then the shells open in it. */
+.sb-wt { display: flex; flex-direction: column; gap: 1px; }
+.sb-wt-row { display: flex; align-items: center; border-radius: var(--radius-sm); border: 1px solid transparent; }
+.sb-wt-row .sb-worktree { flex: 1; padding-left: 4px; }
+.sb-wt-row.active { background: var(--bg-card); border-color: var(--hairline); box-shadow: var(--shadow-sm); }
+.sb-wt-row.active .sb-worktree { color: var(--text); }
+.sb-wt-row.active .sb-worktree:hover { background: transparent; }
+.sb-wt-row.active .sb-worktree-icon { color: var(--accent); }
+.sb-wt-row:hover .sb-project-add, .sb-wt-row .sb-project-add:focus-visible { opacity: 1; }
+.sb-wt-twisty {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 16px; height: 22px; padding: 0; border: none; background: transparent;
+  color: var(--text-dim); cursor: pointer; border-radius: var(--radius-sm);
+}
+.sb-wt-twisty:disabled { cursor: default; }
+.sb-wt-twisty:hover:not(:disabled) { color: var(--text); }
+.sb-wt-twisty:focus-visible { outline: none; box-shadow: var(--ring); }
+.sb-wt-twisty .icon { width: 12px; height: 12px; }
+.sb-wt-body {
+  display: flex; flex-direction: column; gap: 1px;
+  margin: 0 0 2px 14px; padding-left: 6px; border-left: 1px solid var(--hairline);
+}
+.sb-tree-card { padding-left: calc(10px + var(--depth, 0) * 14px); gap: 7px; }
+.sb-tree-card .sb-glyph { flex: none; }
+.sb-tree-card.is-done { opacity: .6; }
 
 /* Repos sharing an `origin` owner (anplabs/intranet, anplabs/platform) sit under
    one org heading. It only folds the group — an org is not a workspace you can
@@ -1157,6 +1223,14 @@ body[data-layout="sidebar"] #workspace-back { display: none; }
 .view-toggle-btn:hover { color: var(--text); }
 .view-toggle-btn.active { background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-card); }
 .view-toggle-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+/* The New Worktree dialog's "New branch / Existing branch" switch. */
+.worktree-mode { align-self: flex-start; }
+/* The two field sets keep the dialog's own 16px rhythm between fields. */
+#worktree-new-fields, #worktree-existing-fields { display: flex; flex-direction: column; gap: 16px; }
+#worktree-new-fields.hidden, #worktree-existing-fields.hidden { display: none; }
+.worktree-existing-row { display: flex; gap: 8px; align-items: center; }
+.worktree-existing-row select { flex: 1; min-width: 0; }
+.worktree-existing-row .btn { flex: none; }
 
 .task-list {
   width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed;

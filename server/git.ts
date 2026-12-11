@@ -340,7 +340,177 @@ async function listWorktrees(repoPath: string): Promise<{ path: string; branch: 
   return results;
 }
 
+// ---------- worktree workspaces (server/worktrees.ts) ----------
+
+// Whether `name` is a valid branch name, by git's own rules
+// (`git check-ref-format --branch`). Never throws.
+async function isValidBranchName(repoPath: string, name: string): Promise<boolean> {
+  if (!name || name.startsWith('-')) return false;
+  try {
+    await git(repoPath, ['check-ref-format', '--branch', name]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Whether a local branch exists. Never throws.
+async function branchExists(repoPath: string, name: string): Promise<boolean> {
+  try {
+    await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Whether `origin/<name>` exists as a remote-tracking branch.
+async function remoteBranchExists(repoPath: string, name: string, remote = 'origin'): Promise<boolean> {
+  try {
+    await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${name}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Refreshes the remote-tracking branches, so a branch pushed from elsewhere can
+// be picked. Throws with git's message (no remote, no network, no auth).
+async function fetchOrigin(repoPath: string): Promise<void> {
+  await git(repoPath, ['fetch', '--prune', '--quiet', 'origin']);
+}
+
+// Where each local branch is checked out right now: branch name -> checkout
+// path. The repo root is included, so a caller can tell the two apart.
+async function checkedOutBranches(repoPath: string): Promise<Map<string, string>> {
+  const at = new Map<string, string>();
+  let out = '';
+  try { out = await git(repoPath, ['worktree', 'list', '--porcelain']); } catch { return at; }
+  let current: string | null = null;
+  for (const line of out.split('\n')) {
+    if (line.startsWith('worktree ')) current = path.normalize(line.slice('worktree '.length).trim());
+    else if (line.startsWith('branch ') && current) at.set(line.slice('branch '.length).trim().replace(/^refs\/heads\//, ''), current);
+  }
+  return at;
+}
+
+// The branches a worktree workspace can be opened on, most recent first: every
+// local branch (with where it is checked out, if anywhere) and the branches
+// that exist only on origin.
+async function branchCandidates(repoPath: string): Promise<{
+  current: string | null;
+  local: { name: string; checkedOutAt: string | null }[];
+  remote: string[];
+}> {
+  const refs = async (ns: string): Promise<string[]> => {
+    try {
+      const out = await git(repoPath, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', ns]);
+      return out.split('\n').map((x) => x.trim()).filter(Boolean);
+    } catch { return []; }
+  };
+  const at = await checkedOutBranches(repoPath);
+  const localNames = await refs('refs/heads');
+  const local = localNames.map((name) => ({ name, checkedOutAt: at.get(name) || null }));
+  const known = new Set(localNames);
+  const remote = (await refs('refs/remotes/origin'))
+    .map((r) => r.replace(/^origin\//, ''))
+    .filter((r) => r && r !== 'HEAD' && r !== 'origin' && !known.has(r));
+  return { current: await currentBranch(repoPath), local, remote };
+}
+
+// The commit a ref points at, or null when it does not resolve.
+async function revParse(dirPath: string, ref: string): Promise<string | null> {
+  try {
+    return (await git(dirPath, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) || null;
+  } catch {
+    return null;
+  }
+}
+
+// Adds a worktree at an explicit path. With `create`, the branch is new and
+// cut from `base` (or HEAD); without it, the worktree checks out an existing
+// branch. Used for worktree workspaces, whose path is not derived from a task.
+async function addWorktreeAt(
+  repoPath: string,
+  wtPath: string,
+  branch: string,
+  opts: { create: boolean; base?: string | null; track?: boolean },
+): Promise<void> {
+  fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+  const args = opts.create ? ['worktree', 'add', wtPath, '-b', branch] : ['worktree', 'add', wtPath, branch];
+  // `track` makes the new local branch follow origin's copy of it.
+  if (opts.create && opts.track) args.splice(2, 0, '--track');
+  if (opts.create && opts.base?.trim()) args.push(opts.base.trim());
+  await git(repoPath, args);
+}
+
+// Whether the branch checked out at `dirPath` has an upstream configured.
+async function hasUpstream(dirPath: string): Promise<boolean> {
+  try {
+    return !!(await git(dirPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']));
+  } catch {
+    return false;
+  }
+}
+
+// Brings `branch` (checked out at `dirPath`) up to date with its copy on
+// `origin`, fast-forward only. `missing` when origin has no such branch, which
+// is not an error: there is just nothing to sync. A diverged history throws
+// git's own message, and the developer resolves it by hand.
+async function syncFromOrigin(dirPath: string, branch: string): Promise<{ status: 'updated' | 'up-to-date' | 'missing' }> {
+  try {
+    await git(dirPath, ['fetch', 'origin', branch]);
+  } catch (e) {
+    if (/couldn't find remote ref|no such ref/i.test((e as Error).message)) return { status: 'missing' };
+    throw e;
+  }
+  const before = await revParse(dirPath, 'HEAD');
+  await git(dirPath, ['merge', '--ff-only', 'FETCH_HEAD']);
+  const after = await revParse(dirPath, 'HEAD');
+  return { status: before === after ? 'up-to-date' : 'updated' };
+}
+
+// Rebases the branch checked out at `dirPath` onto `parent`. With `from` (the
+// commit the branch was cut from), only the commits after it are replayed
+// (`--onto`), which stays correct after the parent was squash-merged. A
+// conflict aborts the rebase, so the checkout is never left mid-rebase.
+async function rebaseOnto(dirPath: string, parent: string, from?: string | null): Promise<void> {
+  const args = from ? ['rebase', '--onto', parent, from] : ['rebase', parent];
+  try {
+    await git(dirPath, args);
+  } catch (e) {
+    await git(dirPath, ['rebase', '--abort']).catch(() => {});
+    throw e;
+  }
+}
+
+// Pushes the branch checked out at `dirPath`. `setUpstream` sets the tracking
+// branch on the first push; `forceWithLease` is for a branch that was rebased.
+async function pushBranch(
+  dirPath: string,
+  branch: string,
+  opts: { setUpstream?: boolean; forceWithLease?: boolean } = {},
+): Promise<void> {
+  const args = ['push'];
+  if (opts.setUpstream) args.push('-u');
+  if (opts.forceWithLease) args.push('--force-with-lease');
+  args.push('origin', branch);
+  await git(dirPath, args);
+}
+
 export {
+  isValidBranchName,
+  branchExists,
+  remoteBranchExists,
+  fetchOrigin,
+  checkedOutBranches,
+  branchCandidates,
+  revParse,
+  addWorktreeAt,
+  hasUpstream,
+  syncFromOrigin,
+  rebaseOnto,
+  pushBranch,
   isGitRepo,
   userName,
   currentBranch,

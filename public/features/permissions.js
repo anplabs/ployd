@@ -1,6 +1,6 @@
 /* Ployd — permissions. No build step: native ES module. */
 import { api, esc, hasPermissionBridge, toast } from '../core/api.js';
-import { $, icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, setAutoApproveLocal, setPendingPermissions, state } from '../core/state.js';
+import { $, icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state } from '../core/state.js';
 import { renderBoard } from './board.js';
 import { moveToDone } from './dnd.js';
 import { closeDrawer } from './drawer.js';
@@ -12,6 +12,7 @@ import { notificationsOn, showBrowserNotification } from './settings.js';
 import { playSound } from './sounds.js';
 import { openTaskModal } from './task-modal.js';
 import { openTaskTerminal } from './terminal.js';
+import { openStackedTask } from './worktrees.js';
 
 
 // ---------- interactive permission prompts ----------
@@ -131,8 +132,9 @@ function taskCoreActions(t) {
         run: () => api('POST', `/api/tasks/${t.id}/dispatch`) });
     }
     // A fresh reviewer session over the branch — needs an open PR to comment on,
-    // which the server enforces (409) rather than the board guessing.
-    if (t.branch) {
+    // which the server enforces (409) rather than the board guessing. A card
+    // sharing a worktree has no PR of its own (the worktree owns it).
+    if (t.branch && !sharesWorktree(t)) {
       actions.push({ id: 'code-review', label: 'Code Review', icon: 'search', cls: 'ghost',
         title: 'Grade this branch with a fresh read-only reviewer and comment on its PR',
         run: () => api('POST', `/api/tasks/${t.id}/code-review`) });
@@ -153,7 +155,8 @@ function taskCoreActions(t) {
   if (t.worktreePath) {
     actions.push({ id: 'copy-wt', label: 'Copy worktree path', cls: 'ghost', title: t.worktreePath,
       run: async () => { await navigator.clipboard.writeText(t.worktreePath); toast('Worktree path copied', 'info'); } });
-    if (!isLive(t)) {
+    // A shared card runs in a worktree it doesn't own; only its worktree's bar removes it.
+    if (!isLive(t) && !sharesWorktree(t)) {
       actions.push({ id: 'rm-wt', label: 'Remove worktree', cls: 'ghost danger',
         run: async () => {
           const { leftover } = await api('POST', `/api/tasks/${t.id}/worktree/remove`);
@@ -175,6 +178,13 @@ function taskContextMenuActions(t) {
   if (!isLive(t) && t.status !== 'done') {
     actions.push({ id: 'move-done', label: 'Move to Done', icon: 'check', cls: 'ghost',
       run: () => moveToDone(t) });
+  }
+  // Grow a stack: a new card on its own branch cut from this card's branch, in
+  // the same worktree (if any), with a PR that targets this branch.
+  if (t.branch) {
+    actions.push({ id: 'stack', label: 'New stacked task on this branch', icon: 'layers', cls: 'ghost',
+      title: `A new task on its own branch, cut from ${t.branch}; its PR targets ${t.branch}`,
+      run: () => { openStackedTask(t.repoId, t.worktreeId || null, t.branch); } });
   }
   return actions;
 }

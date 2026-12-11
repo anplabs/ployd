@@ -100,6 +100,24 @@ async function mergePrForTask(
   return { ok: true };
 }
 
+// Open a PR for an already-pushed branch (a worktree workspace's, see
+// server/worktrees.ts). `--fill` takes the title and body from the commits, and
+// `base` (when known) is what makes a stacked PR target its parent branch
+// instead of the repo default. Non-throwing like its neighbors; `gh` prints the
+// new PR's URL on success.
+async function createPr(
+  cwd: string,
+  opts: { head: string; base?: string | null; draft?: boolean },
+): Promise<{ ok: boolean; url?: string; reason?: string; message?: string }> {
+  const args = ['pr', 'create', '--head', opts.head, '--fill'];
+  if (opts.base) args.push('--base', opts.base);
+  if (opts.draft) args.push('--draft');
+  const res = await gh(cwd, args);
+  if (res.err) return { ok: false, reason: classifyError(res), message: res.stderr.trim() || undefined };
+  const url = res.stdout.trim().split('\n').reverse().find((l) => /^https?:\/\//.test(l.trim()));
+  return { ok: true, url: url?.trim() };
+}
+
 // ---------- the mergeable grade label ----------
 
 // The PR label that carries a task's Code Review grade (see server/reviewer.ts).
@@ -266,6 +284,7 @@ async function prCheckForTask(task: Partial<Task>): Promise<PrCheck> {
 export {
   prForTask,
   mergePrForTask,
+  createPr,
   prCheckForTask,
   setMergeableLabel,
   mergeableLabel,

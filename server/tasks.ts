@@ -12,10 +12,10 @@ import { db, save, id, now, getRepo } from './store';
 import { broadcast } from './bus';
 import * as addons from './addons';
 import * as personas from './personas';
-import * as git from './git';
 import * as runner from './runner';
 import * as framing from './framing';
 import * as repoSettings from './repoSettings';
+import * as worktrees from './worktrees';
 import type { RepoSettings, Task, TaskAgent } from './types';
 
 // Which backends a task may run against (see server/agents/*). Anything else
@@ -50,6 +50,8 @@ export interface CreateTaskInput {
   branchName?: unknown;
   baseBranch?: unknown;
   promptPermissions?: unknown;
+  // A worktree workspace of the repo (docs/specs/worktree-workspaces.md).
+  worktreeId?: unknown;
 }
 
 // True once dispatched runs + grooming sessions together hit the configured cap
@@ -93,7 +95,13 @@ export function createTask(input: CreateTaskInput, origin?: { sessionId: string;
   // The final fallbacks after `pick` are unchanged from before this existed.
   const ws = repoSettings.forRepo(repo.id);
   const pick = (key: SharedField): unknown => (key in input ? input[key] : ws[key]);
-  const baseBranch = pick('baseBranch');
+  // A card in a worktree workspace: shared (runs inside it) unless it stacks its
+  // own branch, which is then cut from the workspace branch by default.
+  const wt = worktrees.resolveInput(repo.id, input.worktreeId);
+  const useWorktree = !!pick('useWorktree');
+  let baseBranch = pick('baseBranch');
+  if (wt && !useWorktree) baseBranch = null;
+  else if (wt && !baseBranch) baseBranch = wt.branch;
 
   const task: Task = {
     id: id(),
@@ -111,11 +119,12 @@ export function createTask(input: CreateTaskInput, origin?: { sessionId: string;
     personas: personas.sanitize(pick('personas')),
     autoPersona: !!pick('autoPersona'),
     attachments: [],
-    useWorktree: !!pick('useWorktree'),
+    useWorktree,
     worktreePath: null,
     branchName: input.branchName ? String(input.branchName).trim() : null,
     baseBranch: baseBranch ? String(baseBranch).trim() : null,
     branch: null,
+    worktreeId: wt ? wt.id : null,
     model: (pick('model') as string) || 'default',
     permissionMode: (pick('permissionMode') as string) || 'acceptEdits',
     allowedTools: runner.normalizeAllowedTools(pick('allowedTools')),
@@ -155,34 +164,15 @@ export function createTask(input: CreateTaskInput, origin?: { sessionId: string;
 // (`claude --resume`); otherwise the framed task prompt runs fresh. The runner
 // flips the task to `running` and streams the session.
 export async function dispatchTask(task: Task, message?: string | null): Promise<void> {
-  if (task.useWorktree && !task.worktreePath) {
-    const slug = framing.slugify(task.title);
-    // Precedence for the branch name: the task's own override, then the
-    // workspace's branch convention, then git.addWorktree's built-in
-    // `ployd/<slug>-<id>` (left untouched as the last resort). Every path that
-    // dispatches a task — REST, MCP, Autonomous Mode, orchestrator workers,
-    // grooming-spawned tasks — comes through here, so this is the only place
-    // the convention needs applying.
-    const template = repoSettings.forRepo(task.repoId).branchTemplate;
-    const branchName = task.branchName
-      || (template ? repoSettings.resolveBranchName(template, { slug, id: task.id }) : null);
-    const { wtPath, branch } = await git.addWorktree(
-      task.repoPath,
-      task.id,
-      slug,
-      branchName,
-      task.baseBranch,
-    );
-    task.worktreePath = wtPath;
-    task.branch = branch;
-    save();
-  } else if (!task.useWorktree && task.baseBranch) {
-    // Direct run: put the repo on the chosen branch first, but only when it
-    // isn't already there — git errors loudly (dirty tree, branch busy in
-    // another worktree) rather than clobbering anything.
-    const current = await git.currentBranch(task.repoPath);
-    if (current !== task.baseBranch) await git.checkoutBranch(task.repoPath, task.baseBranch);
-  }
+  // The checkout (shared workspace, own worktree, or a branch switch in the
+  // repo) is prepared in server/worktrees.ts, the one place every dispatch path
+  // goes through, so the branch convention and the shared-checkout rules apply
+  // everywhere.
+  // A shared checkout takes one run at a time. Refused before anything moves,
+  // as a WorktreeError (409) the callers answer without failing the card.
+  const busy = worktrees.busyReason(task, runner.isRunning);
+  if (busy) throw new worktrees.WorktreeError(409, busy);
+  await worktrees.prepareCheckout(task, framing.slugify(task.title));
   const followUp = message ? String(message) : null;
   if (followUp && task.sessionId) {
     runner.dispatch(task, followUp, { resume: true });

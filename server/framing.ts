@@ -15,6 +15,7 @@ import * as personas from './personas';
 import * as addons from './addons';
 import * as attachments from './attachments';
 import * as repoSpecs from './repoSpecs';
+import * as worktrees from './worktrees';
 import type { Task } from './types';
 
 // A URL/branch/worktree-safe slug from arbitrary text. Kept here (rather than in
@@ -64,7 +65,7 @@ function framePrompt(task: Task): string {
   // replaces (rather than augments) any hand-picked persona preamble.
   const who = task.autoPersona ? personas.autoPreamble() : personas.preambleFor(task.personas);
   let framed = who + task.prompt +
-    addons.instructionsFor(task.addons, { prDraft: task.prDraft });
+    addons.instructionsFor(task.addons, { prDraft: task.prDraft, prBase: worktrees.prBaseFor(task) });
   // List any attached files by absolute path so the session can Read them.
   if (task.attachments?.length) {
     const paths = attachments.listPaths(task.id, task.attachments.map((a) => a.name));

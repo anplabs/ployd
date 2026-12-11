@@ -1,6 +1,6 @@
 /* Ployd — palette. No build step: native ES module. */
 import { esc } from '../core/api.js';
-import { $, COLUMNS, COLUMN_OF_STATUS, MOD, icon, isLive, state } from '../core/state.js';
+import { $, COLUMNS, COLUMN_OF_STATUS, MOD, icon, isLive, scopePath, state } from '../core/state.js';
 import { defaultEditor, openInIde, revealPath } from './desktop.js';
 import { openDrawer } from './drawer.js';
 import { tasksForRepo } from './filters.js';
@@ -24,6 +24,7 @@ import {
   toggleLayout,
 } from './theme.js';
 import { currentWorkspaceRepoId, enterWorkspace, exitWorkspace, openWorkspacePopover } from './workspaces.js';
+import { worktreeCommands } from './worktrees.js';
 
 
 // ---------- command palette (⌘K) ----------
@@ -69,9 +70,11 @@ function paletteCommands() {
         boardViewMode() === 'list'
           ? { label: 'Switch to Board View', hint: 'Show the tasks as Kanban columns', icon: 'kanban', run: () => toggleBoardViewMode() }
           : { label: 'Switch to List View', hint: 'Show every task in one table, grouped by stage', icon: 'list', run: () => toggleBoardViewMode() },
-        { label: 'Open Terminal', hint: 'A shell on this workspace checkout', icon: 'terminal', run: () => openTerminalAt(state.view.repoId) },
+        { label: 'Open Terminal', hint: 'A shell on this workspace checkout', icon: 'terminal', run: () => openTerminalAt(state.view.repoId, scopePath()) },
         // One per package script of the workspace in front (Node Scripts plugin).
         ...scriptCommands(),
+        // New Worktree, and a switch to each worktree of this project.
+        ...worktreeCommands(),
         // One entry per agent CLI installed here, so "new claude session" is a
         // keystroke away instead of a trip through the panel's + menu.
         ...availableKinds().filter((k) => k.kind !== 'shell').map((k) => ({
@@ -87,8 +90,8 @@ function paletteCommands() {
           icon: a.icon,
           run: () => newSession(state.view.repoId, 'custom', undefined, a.agentId),
         })),
-        { label: `Reveal in ${state.desktop.fileManager || 'file manager'}`, hint: 'Show the checkout in your file manager', icon: 'folder-open', run: () => revealPath(state.view.repoId) },
-        { label: defaultEditor() ? `Open in ${defaultEditor().label}` : 'Open in IDE', hint: 'Open the checkout in your editor', icon: 'code', run: () => openInIde(state.view.repoId, null, $('#workspace-more')) },
+        { label: `Reveal in ${state.desktop.fileManager || 'file manager'}`, hint: 'Show the checkout in your file manager', icon: 'folder-open', run: () => revealPath(state.view.repoId, scopePath()) },
+        { label: defaultEditor() ? `Open in ${defaultEditor().label}` : 'Open in IDE', hint: 'Open the checkout in your editor', icon: 'code', run: () => openInIde(state.view.repoId, scopePath() || null, $('#workspace-more')) },
         { label: 'Project Memory', hint: 'Notes every agent reads for this repo', icon: 'brain', run: () => openMemoryModal(state.view.repoId) },
         { label: 'Workspace Details', hint: 'Path, branch and live worktrees', icon: 'info', run: () => openWorkspacePopover() },
         { label: 'Workspace Settings', hint: 'Branch naming and the defaults new tasks start from', icon: 'settings', run: () => openRepoSettingsModal(state.view.repoId) },
