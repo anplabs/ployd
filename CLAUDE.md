@@ -38,6 +38,7 @@ static with **no build step** (see Conventions).
 | `server/tasks.ts` | Task lifecycle service (`createTask`/`dispatchTask` + capacity gate) shared by the REST API and the MCP server, so both queue/run tasks identically. |
 | `server/mcp.ts` | **Board MCP server** (see "MCP server" below). Streamable-HTTP MCP endpoint mounted on the Express app at `POST /mcp` so outside MCP clients can drive the board while Ployd runs. |
 | `server/git.ts` | Worktree lifecycle (`git worktree add/remove`). |
+| `server/worktrees.ts` | Worktree workspaces: worktrees created from Ployd that cards run in (shared) or stack branches on (stacked). Create/remove, Sync, Restack, the workspace PR, the checkout every dispatch prepares, and which branch a card's PR targets (see "Worktree workspaces"). |
 | `server/terminal.ts` | In-app shell sessions: a pty per session (a python3 relay, no native module), their status, the resize channel, and the saved list that restores them after a restart (see "Terminal sessions"). |
 | `server/programStatus.ts` | OSC 7501 (Program Status Protocol) for terminal sessions: a chunk parser for the reports an agent prints, and the rules that turn them into a session's status. Pure; `terminal.ts` owns the side effects (see "Terminal sessions"). |
 | `server/desktop.ts` | Desktop hand-offs for the workspace quick actions: reveal a checkout in the OS file manager, or open it in the user's IDE (see "Workspace quick actions"). |
@@ -68,6 +69,7 @@ static with **no build step** (see Conventions).
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
+| `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
 | `public/features/list-view.js` | The board's list view: the same cards as one table grouped by column, sortable, with collapsible groups. Shares `#board` with the Kanban; which one shows is a per-device preference (see "Board and list views"). |
 | `public/features/tabs.js` | The work area's tab strip in the sidebar layout — one tab per open project board and per shell session, plus the pinned Super View tab. Owns `#workarea`'s pane visibility (`applyPanes`), so `renderView()` and `focusSession()` both defer to it. No-op in the classic layout (see "The tabbed work area"). |
 | `public/icons.js` | Inline-SVG icon set (Lucide) + a tiny renderer/hydrator. Loaded as a **classic script before the module graph**, so it publishes `window.ploydIcons` rather than exporting. The only source of UI glyphs — no emojis. |
@@ -662,6 +664,47 @@ ctrlKey`, because off macOS it is Ctrl+W / Ctrl+D — which a focused shell keep
 (kill-word and EOF) — and the Electron menu carries the same two items with
 `registerAccelerator: false`, so the keystroke reaches the page instead of the system
 menu (which is also why **Close Window** moved to ⇧⌘W).
+
+## Worktree workspaces and stacked PRs
+
+Spec: `docs/specs/worktree-workspaces.md`. A worktree workspace is a worktree
+the developer creates from Ployd (`Repo.worktrees`, absent until the first one)
+and keeps open as a place to work. A card belongs to one through
+`task.worktreeId`, in one of two modes picked by the existing `useWorktree`:
+
+- Shared (`useWorktree` off). The card runs inside the workspace checkout and
+  commits on its branch. It never owns that checkout: every cleanup path
+  (`/worktree/remove`, Autonomous Mode's post-merge removal, Move to Done)
+  leaves it alone, its PR actions answer `409`, Code Review skips it, and only
+  one shared card per workspace runs at a time (dispatch answers `409` and the
+  card is not failed). Check `worktrees.sharesWorktree(task)` before you touch
+  `task.worktreePath`.
+- Stacked (`useWorktree` on). The card gets its own child worktree cut from
+  `baseBranch` (the workspace branch by default), records `baseSha`, and its PR
+  targets that branch.
+
+`worktrees.prepareCheckout` is the one place a dispatch prepares its checkout
+(REST, MCP and Autonomous Mode all call it). `worktrees.prBaseFor` decides the
+PR target, and the "Create a Pull Request" add-on passes it as `--base`. This
+also fixes cards outside workspaces that have a base branch. Restack rebases
+stacked cards bottom-up with `git rebase --onto <parent> <baseSha>`, aborts on
+a conflict, and pushes with `--force-with-lease` when the branch has an
+upstream.
+
+On the board a workspace is a checkout scope of its project
+(`state.view.worktreeId`), switched only through `enterWorkspace(repoId,
+worktreeId)`. Left out, the scope stays as it was. The root scope is the board
+as it always was.
+
+A workspace can open an existing branch: a local one, one only on origin
+(it becomes a local branch that tracks it), or one already checked out in a
+worktree made outside Ployd. That last case is adopted (`adopted: true`):
+Remove only forgets it and never deletes the checkout.
+
+In the sidebar each project row has a "New worktree" button, and each
+worktree is a foldable tree under its project: its cards (a stacked card sits
+under the card whose branch it was cut from), then the terminal sessions open
+in its checkout. A worktree row's "+" opens New Task in that worktree.
 
 ## Board and list views
 

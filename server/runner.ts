@@ -770,6 +770,9 @@ function codeReviewExit(task: Task, implementationSessionId: string | null): (in
  */
 function maybeCodeReview(task: Task): void {
   if (!task.autoCodeReview) return; // not configured to be graded — validation it is
+  // A card sharing a worktree workspace commits on the workspace branch, whose
+  // PR belongs to the workspace, not to this card (docs/specs/worktree-workspaces.md).
+  if (task.worktreeId && !task.useWorktree) return;
   if (!task.branch) return; // nothing to review against, and no PR to comment on
   if (running.has(task.id)) return;
   if (runningCount() >= db.settings.maxParallelSessions) {

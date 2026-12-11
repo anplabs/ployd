@@ -18,7 +18,10 @@ const state = {
   plugins: [],      // marketplace catalog (from /api/plugins)
   settings: { notifications: true, sounds: true, maxParallelSessions: 3, installedPlugins: [], mergeStrategy: 'merge', minMergeGrade: 4, remoteAccess: false, remoteAccessConfigured: false, customModels: [], isolateMcpServers: true, sessionMemoryMb: 'auto', sessionMemoryAutoMb: 0, sessionAgents: [], sessionAgentsFound: {} }, // user preferences (from /api/settings)
   filters: { search: '' }, // board filters (free-text only — repo scope comes from state.view)
-  view: { mode: 'super' }, // { mode: 'super' } | { mode: 'workspace', repoId }
+  // { mode: 'super' } | { mode: 'workspace', repoId, worktreeId? }. `worktreeId`
+  // scopes the board to one worktree workspace (features/worktrees.js); absent
+  // means the repo root, which shows every card.
+  view: { mode: 'super' },
   // Work-area tabs (sidebar layout only — see features/tabs.js). An ordered list
   // of what's open, always led by the non-closable Super View tab:
   //   { kind: 'super' } | { kind: 'repo', id } | { kind: 'session', id }
@@ -34,6 +37,7 @@ const state = {
   repoRemoteUrlByRepo: new Map(), // repoId -> repo's `origin` remote as a web URL (e.g. GitHub), or null
   repoAheadBehindByRepo: new Map(), // repoId -> { ahead, behind } | null for the repo's current branch vs its upstream
   worktreesByRepo: new Map(), // repoId -> 'loading' | [ WorktreeInfo ] from /api/repos/:id/worktrees
+  worktreePrByWt: new Map(), // worktree workspace id -> 'loading' | { pr, reason } from /api/repos/:id/worktrees/:wid/pr
   permissions: new Map(), // taskId -> [ pending tool-approval requests ]
   autoApprove: new Set(), // taskIds whose live run is in auto-approve ("AUTO MODE")
   autonomous: null, // live autonomous-session snapshot (from /api/state + `autonomous` SSE)
@@ -65,6 +69,26 @@ function setAutoApproveLocal(taskId, on) {
   if (on) state.autoApprove.add(taskId);
   else state.autoApprove.delete(taskId);
 }
+
+// Worktree workspaces (docs/specs/worktree-workspaces.md) — a repo's worktrees
+// the developer opened from Ployd, and the one the board is scoped to, if any.
+function repoWorktrees(repoId) {
+  return state.repos.find((r) => r.id === repoId)?.worktrees || [];
+}
+function worktreeById(repoId, worktreeId) {
+  return worktreeId ? repoWorktrees(repoId).find((w) => w.id === worktreeId) || null : null;
+}
+// The workspace the open board is scoped to. null in the root scope, outside a
+// board, or when the scope names a worktree that was removed since.
+function scopedWorktree() {
+  return state.view.mode === 'workspace' ? worktreeById(state.view.repoId, state.view.worktreeId) : null;
+}
+// The checkout the header's actions (Terminal, Run, Reveal, IDE) act on;
+// undefined means the repo root, which is what those routes default to.
+const scopePath = () => scopedWorktree()?.path;
+// A card shares a workspace's checkout (runs in it) rather than stacking its
+// own branch on top.
+const sharesWorktree = (t) => !!t.worktreeId && !t.useWorktree;
 
 // In the desktop app native notifications are fired by the Electron shell; in a
 // plain browser we fall back to the Web Notifications API from here.
@@ -111,4 +135,4 @@ const MOD = IS_MAC ? '⌘' : 'Ctrl';
 // into templates directly, never through esc(). No emojis in the UI.
 const icon = (name, opts) => (window.ploydIcons ? window.ploydIcons.svg(name, opts) : '');
 
-export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, setAutoApproveLocal, setPendingPermissions, state };
+export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, scopePath, scopedWorktree, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state, worktreeById };

@@ -50,6 +50,7 @@ import * as git from './git';
 import * as addons from './addons';
 import * as framing from './framing';
 import * as conflicts from './conflicts';
+import * as worktrees from './worktrees';
 import type { AutonomousStatus, AutonomousTaskView, PrCheck, Task } from './types';
 
 // Add-ons every autonomously dispatched task must carry so its single run tests,
@@ -87,12 +88,8 @@ interface Deps {
 // Default dispatch: force the unattended lifecycle config, materialize a worktree
 // if needed, then spawn the run through the exact same framing the API route uses.
 async function realDispatch(task: Task): Promise<void> {
-  if (task.useWorktree && !task.worktreePath) {
-    const { wtPath, branch } = await git.addWorktree(task.repoPath, task.id, framing.slugify(task.title), task.branchName, task.baseBranch);
-    task.worktreePath = wtPath;
-    task.branch = branch;
-    save();
-  }
+  // Same checkout preparation as every other dispatch path (server/worktrees.ts).
+  await worktrees.prepareCheckout(task, framing.slugify(task.title));
   runner.dispatch(task, framing.framePrompt(task), { resume: false });
 }
 
@@ -122,7 +119,7 @@ const defaultDeps: Deps = {
   codeReview: realCodeReview,
   headSha: (task) => git.headSha(task.worktreePath || task.repoPath),
   checkPr: (task) => github.prCheckForTask(task),
-  merge: (task) => github.mergePrForTask(task, db.settings.mergeStrategy),
+  merge: (task) => github.mergePrForTask(task, worktrees.mergeStrategyFor(task)),
   removeWorktree: (repoPath, wtPath) => git.removeWorktree(repoPath, wtPath),
   runningCount: () => runner.runningCount(),
 };
@@ -188,7 +185,10 @@ function spent(): number {
 function eligible(): Task[] {
   if (!session) return [];
   return db.tasks.filter(
-    (t) => !t.archived && t.repoId === session!.repoId && t.status === 'ready' && !session!.owned.has(t.id),
+    // A card sharing a worktree workspace has no PR of its own to grade and
+    // merge (the workspace owns it), so the engine leaves it to the human.
+    (t) => !t.archived && t.repoId === session!.repoId && t.status === 'ready' && !session!.owned.has(t.id) &&
+      !worktrees.sharesWorktree(t),
   );
 }
 
@@ -207,7 +207,8 @@ function eligibleReviews(): Task[] {
       !session!.running.has(t.id) &&
       !session!.settled.has(t.id) &&
       !session!.toMerge.has(t.id) &&
-      (session!.reviewRounds.get(t.id) || 0) < MAX_REVIEW_ROUNDS,
+      (session!.reviewRounds.get(t.id) || 0) < MAX_REVIEW_ROUNDS &&
+      !worktrees.sharesWorktree(t),
   );
 }
 
@@ -482,7 +483,7 @@ async function mergeFlow(task: Task): Promise<void> {
       task.status = 'done';
       task.lastOutcome = 'success';
       task.updatedAt = now();
-      if (task.worktreePath) {
+      if (task.worktreePath && !worktrees.sharesWorktree(task)) {
         try {
           await deps.removeWorktree(task.repoPath, task.worktreePath);
           task.worktreePath = null;

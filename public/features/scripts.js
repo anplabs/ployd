@@ -1,6 +1,6 @@
 /* Ployd — scripts. No build step: native ES module. */
 import { api, esc, toast } from '../core/api.js';
-import { $, icon, state } from '../core/state.js';
+import { $, icon, scopePath, state } from '../core/state.js';
 import { anchorMenu, menuArrowNav } from './desktop.js';
 import { pluginInstalled } from './settings.js';
 import { openSession } from './terminal.js';
@@ -24,8 +24,11 @@ import { openSession } from './terminal.js';
 const manifests = new Map();
 
 const PLUGIN = 'node-scripts';
+// Keyed by checkout, not just repo: a worktree in scope (features/worktrees.js)
+// has its own package.json, which can differ from the repo root's.
+const keyOf = (repoId) => `${repoId}|${scopePath() || ''}`;
 const manifestFor = (repoId) => {
-  const m = manifests.get(repoId);
+  const m = manifests.get(keyOf(repoId));
   return m && m !== 'loading' ? m : null;
 };
 
@@ -33,11 +36,15 @@ const manifestFor = (repoId) => {
 const trim = (s, max = 72) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 async function loadScripts(repoId, force) {
-  if (!repoId || (!force && manifests.has(repoId))) return;
-  manifests.set(repoId, 'loading');
+  const key = keyOf(repoId);
+  if (!repoId || (!force && manifests.has(key))) return;
+  manifests.set(key, 'loading');
+  const path = scopePath();
   let manifest = { manager: null, scripts: [], primary: null };
-  try { manifest = await api('GET', `/api/repos/${repoId}/scripts`); } catch { /* no scripts, no button */ }
-  manifests.set(repoId, manifest);
+  try {
+    manifest = await api('GET', `/api/repos/${repoId}/scripts${path ? `?path=${encodeURIComponent(path)}` : ''}`);
+  } catch { /* no scripts, no button */ }
+  manifests.set(key, manifest);
   if (state.view.mode === 'workspace' && state.view.repoId === repoId) renderRunButton();
 }
 
@@ -115,8 +122,10 @@ function closeScriptsMenu(refocus) {
 function runScript(repoId, name) {
   closeScriptsMenu();
   if (!repoId || !name) return null;
+  const path = scopePath();
   return openSession(repoId, (dims) => api('POST', `/api/repos/${repoId}/scripts/run`, {
     script: name,
+    path,
     cols: dims ? dims.cols : undefined,
     rows: dims ? dims.rows : undefined,
   }));

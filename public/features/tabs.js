@@ -1,6 +1,6 @@
 /* Ployd — work-area tabs. No build step: native ES module. */
 import { esc, toast } from '../core/api.js';
-import { $, IS_MAC, icon, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
+import { $, IS_MAC, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById } from '../core/state.js';
 import { groomingsForRepo, orchestrationsForRepo, tasksForRepo } from './filters.js';
 import { STATUS_LABEL, allSessions, endSession, focusSession, newSession, openNewSessionMenu, restoreSessionTab, sessionIcon, visibleSession } from './terminal.js';
 import { currentLayout } from './theme.js';
@@ -53,6 +53,8 @@ function setPanes(pane) {
   $('#board').classList.toggle('hidden', pane !== 'board');
   $('#workspace-header').classList.toggle('hidden', pane !== 'board');
   $('#filterbar').classList.toggle('hidden', pane !== 'board');
+  // The worktree bar belongs to a board scoped to a worktree (features/worktrees.js).
+  $('#worktree-bar').classList.toggle('hidden', pane !== 'board' || !scopedWorktree());
   // The mount only competes for the work area while it lives there; in the
   // classic layout it's inside the docked panel, which shows/hides itself.
   const mount = $('#terminal-mount');
@@ -236,16 +238,19 @@ function repoTabHtml(t, key) {
     + groomingsForRepo(repo.id).filter(isGroomingLive).length
     + orchestrationsForRepo(repo.id).filter(isOrchestrationLive).length;
   const avatarUrl = githubAvatarUrl(state.repoRemoteUrlByRepo.get(repo.id));
+  // The worktree this project is scoped to, when it is the board in front.
+  const scope = state.view.mode === 'workspace' && state.view.repoId === repo.id ? worktreeById(repo.id, state.view.worktreeId) : null;
   return tabHtml({
     key,
     label: repo.name,
-    tip: `${repo.name} — board\n${repo.path}`,
+    tip: scope ? `${repo.name} — worktree ${scope.name} (${scope.branch})\n${scope.path}` : `${repo.name} — board\n${repo.path}`,
     lead: avatarUrl
       ? `<img class="tab-avatar" src="${esc(avatarUrl)}" alt="" loading="lazy">`
       : `<span class="tab-icon">${icon('folder')}</span>`,
     // A tab is how you keep an eye on a project you aren't looking at, so the
     // live count is the one thing worth carrying on it.
-    trail: live ? `<span class="tab-live" title="${live} live session${live === 1 ? '' : 's'}"><span class="spinner"></span>${live}</span>` : '',
+    trail: (scope ? `<span class="tab-sub" title="Worktree">${esc(scope.name)}</span>` : '')
+      + (live ? `<span class="tab-live" title="${live} live session${live === 1 ? '' : 's'}"><span class="spinner"></span>${live}</span>` : ''),
     closeLabel: `Close ${repo.name}`,
     closeTip: 'Close this tab (the board and its tasks are untouched)',
   });

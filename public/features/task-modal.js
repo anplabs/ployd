@@ -1,6 +1,6 @@
 /* Ployd — task-modal. No build step: native ES module. */
 import { api, esc, lookup, toast } from '../core/api.js';
-import { $, icon, state } from '../core/state.js';
+import { $, icon, repoWorktrees, sharesWorktree, state, worktreeById } from '../core/state.js';
 import { renderBoard } from './board.js';
 import { repoSettingsFor, wsConfigured, wsTaskDefaults } from './repo-settings.js';
 import { openReposModal } from './repos-modal.js';
@@ -33,13 +33,18 @@ async function refreshRepoBranchHint(repoId, hintEl) {
 // one currently checked out flagged. The picker defaults to `selected` (a task's
 // stored baseBranch) or the current branch. `dataset.current` remembers the live
 // branch so saveTask can tell "left on the default" from an explicit pick.
+// Several callers can refresh the picker while the dialog opens (the dialog
+// itself, then a seed from a worktree's bar), so only the latest call may fill it.
+let basePickSeq = 0;
 async function refreshBaseBranchPicker(repoId, selectEl, selected) {
+  const seq = ++basePickSeq;
   selectEl.dataset.current = '';
   if (!repoId) { selectEl.innerHTML = ''; selectEl.disabled = true; return; }
   selectEl.disabled = true;
   selectEl.innerHTML = '<option>Loading…</option>';
   let current = null, branches = [];
   try { ({ current, branches } = await api('GET', `/api/repos/${repoId}/branches`)); } catch { /* leave empty */ }
+  if (seq !== basePickSeq) return;
   // Guard against a racing repo switch that already moved on to another repo.
   if ($('#task-repo').value && $('#task-repo').value !== repoId && !editingTaskId) return;
   if (current && !branches.includes(current)) branches = [current, ...branches];
@@ -236,9 +241,38 @@ function syncAutoPersona() {
   if (auto) closePersonaMenu();
 }
 
-// The branch-name override only means anything for a worktree run.
+// ---- checkout: the repo, or one of its worktree workspaces ----
+// (docs/specs/worktree-workspaces.md). A card in a worktree either runs inside
+// it (the Worktree chip off: "shared") or stacks its own branch on top of it
+// (the chip on), cut from the worktree branch unless another base is picked.
+function refreshCheckoutSelect(repoId, selected) {
+  const list = repoWorktrees(repoId);
+  $('#task-checkout-field').classList.toggle('hidden', !list.length);
+  const want = list.some((w) => w.id === selected) ? selected : '';
+  $('#task-checkout').innerHTML = '<option value="">Repo root</option>' + list.map((w) =>
+    `<option value="${esc(w.id)}">${esc(w.name)} — ${esc(w.branch)}</option>`).join('');
+  $('#task-checkout').value = want;
+}
+const selectedCheckout = () => worktreeById($('#task-repo').value, $('#task-checkout').value);
+
+// The chip's own tooltip, kept to put back when the checkout returns to the repo.
+let worktreeChipTitle = '';
+
+// What the Worktree chip means depends on the checkout, and the branch fields
+// follow it: the branch-name override only means anything for a card with its
+// own worktree, and a card running inside a worktree has no base of its own.
 function syncWorktreeFields() {
-  $('#task-branch-field').classList.toggle('hidden', !$('#task-worktree').checked);
+  const wt = selectedCheckout();
+  const own = $('#task-worktree').checked;
+  $('#task-branch-field').classList.toggle('hidden', !own);
+  $('#task-base-branch-field').classList.toggle('hidden', !!wt && !own);
+  $('#task-worktree-label').textContent = wt ? 'Stack on its own branch' : 'Worktree';
+  $('#task-worktree-chip').title = wt
+    ? `On: a branch of its own, cut from the base below (${wt.branch} by default), with a PR that targets it. Off: runs inside the worktree and commits on ${wt.branch}.`
+    : worktreeChipTitle;
+  $('#task-checkout-hint').textContent = !wt ? ''
+    : own ? 'Stacked: its own branch and PR on top of the base below'
+      : `Runs inside the worktree and commits on ${wt.branch}; the worktree owns the PR`;
 }
 
 // Remember the settings used on the last created task so a new task defaults
@@ -433,17 +467,27 @@ function openTaskModal(task = null) {
   $('#task-title').value = task ? task.title : '';
   $('#task-prompt').value = task ? task.prompt : '';
   prefillTaskDefaults(task);
+  // A card's own materialized worktree fixes its checkout, mode, branch and
+  // base. A card sharing a worktree never owns its path, so nothing is fixed.
+  const checkoutFixed = !!(task && task.worktreePath && !sharesWorktree(task));
+  // The checkout defaults to the worktree the board is scoped to, and a new
+  // card there runs inside it (stacking is the deliberate choice).
+  const scopeWid = task ? (task.worktreeId || '')
+    : (state.view.mode === 'workspace' && state.view.repoId === $('#task-repo').value ? (state.view.worktreeId || '') : '');
+  refreshCheckoutSelect($('#task-repo').value, scopeWid);
+  if (!task && selectedCheckout()) $('#task-worktree').checked = false;
+  $('#task-checkout').disabled = checkoutFixed;
   // A materialized worktree can't be toggled off; the repo can't move after creation.
-  $('#task-worktree').disabled = !!(task && task.worktreePath);
+  $('#task-worktree').disabled = checkoutFixed;
   $('#task-branch').value = task ? (task.branchName || '') : '';
   // The branch is fixed once the worktree is materialized.
-  $('#task-branch').disabled = !!(task && task.worktreePath);
+  $('#task-branch').disabled = checkoutFixed;
   syncWorktreeFields();
   // Advanced starts folded away, and only unfolds when it has something to show.
   $('#task-advanced').open = !!($('#task-branch').value || $('#task-allowed-tools').value);
   refreshRepoBranchHint($('#task-repo').value, $('#task-repo-branch'));
   // The base branch is fixed once the worktree is materialized.
-  const baseLocked = !!(task && task.worktreePath);
+  const baseLocked = checkoutFixed;
   $('#task-new-branch').disabled = baseLocked;
   const wsBase = repoSettingsFor($('#task-repo').value).baseBranch || null;
   refreshBaseBranchPicker($('#task-repo').value, $('#task-base-branch'), task ? task.baseBranch : wsBase)
@@ -475,7 +519,11 @@ function openTaskModalWith(seed = {}) {
   if (seed.agent) $('#task-agent').value = seed.agent;
   syncAgentModels();
   if (seed.model) $('#task-model').value = seed.model;
+  // A stacked task from a worktree's bar or a card's menu arrives with its
+  // checkout and the branch it stacks on.
+  if ('worktreeId' in seed) refreshCheckoutSelect($('#task-repo').value, seed.worktreeId || '');
   if (typeof seed.useWorktree === 'boolean') $('#task-worktree').checked = seed.useWorktree;
+  if (seed.baseBranch) refreshBaseBranchPicker($('#task-repo').value, $('#task-base-branch'), seed.baseBranch);
   syncWorktreeFields();
   $('#task-prompt').value = seed.prompt || '';
   $('#task-prompt').focus();
@@ -496,6 +544,7 @@ async function saveTask(run) {
     permissionMode: $('#task-perm').value,
     allowedTools: $('#task-allowed-tools').value,
     useWorktree: $('#task-worktree').checked,
+    worktreeId: $('#task-checkout').value || null,
     branchName: $('#task-branch').value.trim(),
     // Only pin a base branch when the user picked one other than the repo's
     // current branch; otherwise keep the historical "cut from HEAD" default.
@@ -602,7 +651,18 @@ export function init() {
     if (personaMenuOpen() && !e.target.closest('.persona-picker')) closePersonaMenu();
   });
   $('#task-auto-persona').addEventListener('change', syncAutoPersona);
-  $('#task-worktree').addEventListener('change', syncWorktreeFields);
+  worktreeChipTitle = $('#task-worktree-chip').title;
+  $('#task-worktree').addEventListener('change', () => {
+    // Stacking on a worktree starts from its branch.
+    const wt = selectedCheckout();
+    if (wt && $('#task-worktree').checked) refreshBaseBranchPicker($('#task-repo').value, $('#task-base-branch'), wt.branch);
+    syncWorktreeFields();
+  });
+  $('#task-checkout').addEventListener('change', () => {
+    // Picking a worktree means "work in it" until stacking is asked for.
+    if (selectedCheckout()) $('#task-worktree').checked = false;
+    syncWorktreeFields();
+  });
   $('#task-agent').addEventListener('change', syncAgentModels);
 
   $('#btn-new-task').addEventListener('click', () => openTaskModal());
@@ -623,6 +683,8 @@ export function init() {
     // defaults are the whole point, and they'd otherwise be a reopen away. Only
     // in create mode: the picker is hidden while editing an existing task.
     if (!editingTaskId) prefillTaskDefaults(null);
+    refreshCheckoutSelect(repoId, '');
+    syncWorktreeFields();
     refreshBaseBranchPicker(repoId, $('#task-base-branch'),
       editingTaskId ? null : (repoSettingsFor(repoId).baseBranch || null));
   });

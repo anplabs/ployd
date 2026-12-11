@@ -1,6 +1,6 @@
 /* Ployd — workspace-header. No build step: native ES module. */
 import { api, toast } from '../core/api.js';
-import { $, state } from '../core/state.js';
+import { $, scopePath, state } from '../core/state.js';
 import { autonomousForWorkspace, openAutonomousModal, startAutonomous, stopAutonomous } from './autonomous.js';
 import { closeIdeMenu, ideMenuOpen, openInIde, revealPath } from './desktop.js';
 import { openDrawer } from './drawer.js';
@@ -14,21 +14,23 @@ import { exitWorkspace, openWorkspacePopover, refreshRepoWorktreesCard } from '.
 export function init() {
 
   $('#workspace-back').addEventListener('click', exitWorkspace);
+  // Every header action acts on the checkout in scope: the open worktree, or
+  // the repo root (scopePath() is undefined there, which the routes default to).
   $('#workspace-terminal').addEventListener('click', () => {
     const repoId = state.view.repoId;
-    if (repoId) openTerminalAt(repoId);
+    if (repoId) openTerminalAt(repoId, scopePath());
   });
   $('#workspace-reveal').addEventListener('click', () => {
     closeWorkspaceMenu();
     const repoId = state.view.repoId;
-    if (repoId) revealPath(repoId);
+    if (repoId) revealPath(repoId, scopePath());
   });
   $('#workspace-ide').addEventListener('click', () => {
     closeWorkspaceMenu();
     const repoId = state.view.repoId;
     // The item itself is going away with the menu, so the editor picker (shown
     // when no default is set yet) anchors on the "…" button that opened it.
-    if (repoId) openInIde(repoId, null, $('#workspace-more'));
+    if (repoId) openInIde(repoId, scopePath() || null, $('#workspace-more'));
   });
   $('#workspace-info').addEventListener('click', () => {
     closeWorkspaceMenu();

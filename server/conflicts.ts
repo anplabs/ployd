@@ -16,14 +16,19 @@ import { db, save, now } from './store';
 import { broadcast, subscribe } from './bus';
 import * as runner from './runner';
 import * as github from './github';
+import * as worktrees from './worktrees';
 import type { Task } from './types';
 
 // Sent as a follow-up on the task's existing session — the same mechanism the
 // board's own "Follow up" modal uses (POST /api/tasks/:id/dispatch with resume).
-const CONFLICT_PROMPT =
-  'GitHub reports this branch has merge conflicts with main. Resolve the conflicts: ' +
-  'fetch the latest main, merge (or rebase onto) it, resolve every conflicted file, ' +
-  'verify the project still builds and the test suite passes, and commit the result.';
+// Names the branch the PR actually targets: a stacked card's PR targets its
+// parent branch, not main (see server/worktrees.ts).
+function conflictPrompt(base: string): string {
+  return `GitHub reports this branch has merge conflicts with ${base}. Resolve the conflicts: ` +
+    `fetch the latest ${base}, merge (or rebase onto) it, resolve every conflicted file, ` +
+    'verify the project still builds and the test suite passes, and commit the result.';
+}
+const CONFLICT_PROMPT = conflictPrompt('main');
 
 const SWEEP_INTERVAL_MS = 60_000;
 
@@ -69,7 +74,7 @@ function resolveConflicts(task: Task): boolean {
   watching.add(task.id);
 
   try {
-    runner.dispatch(task, CONFLICT_PROMPT, { resume: true });
+    runner.dispatch(task, conflictPrompt(worktrees.prBaseFor(task) || 'main'), { resume: true });
     return true;
   } catch (e) {
     watching.delete(task.id);
@@ -106,4 +111,4 @@ function start(): void {
   setInterval(() => { void sweep(); }, SWEEP_INTERVAL_MS).unref();
 }
 
-export { start, sweep, resolveConflicts, CONFLICT_PROMPT };
+export { start, sweep, resolveConflicts, conflictPrompt, CONFLICT_PROMPT };

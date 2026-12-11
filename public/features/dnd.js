@@ -1,6 +1,6 @@
 /* Ployd — dnd. No build step: native ES module. */
 import { api, esc, toast } from '../core/api.js';
-import { $, COLUMN_OF_STATUS, icon, isLive, state } from '../core/state.js';
+import { $, COLUMN_OF_STATUS, icon, isLive, sharesWorktree, state } from '../core/state.js';
 import { openFollowupModal } from './followup.js';
 
 
@@ -31,6 +31,12 @@ async function onDrop(taskId, colKey) {
 // (see openDoneModal). If neither applies the move happens straight away — no
 // dialog for the common case.
 async function moveToDone(t) {
+  // A card sharing a worktree owns neither the checkout nor the PR (its
+  // worktree does), so there is nothing to wrap up: it just moves.
+  if (sharesWorktree(t)) {
+    await api('PATCH', `/api/tasks/${t.id}`, { status: 'done' });
+    return;
+  }
   const options = [];
   if (t.worktreePath) {
     options.push({

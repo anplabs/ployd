@@ -1,5 +1,5 @@
 /* Ployd — filters. No build step: native ES module. */
-import { $, state } from '../core/state.js';
+import { $, scopedWorktree, state } from '../core/state.js';
 import { renderBoard } from './board.js';
 
 
@@ -69,7 +69,8 @@ function orchestrationMatchesFilters(o) {
 }
 
 function updateFilterMeta() {
-  const all = tasksForRepo(state.view.repoId);
+  const wt = scopedWorktree();
+  const all = tasksForRepo(state.view.repoId).filter((t) => !wt || t.worktreeId === wt.id);
   const shown = all.filter(taskMatchesFilters).length;
   $('#filter-count').textContent = filtersActive() ? `${shown} of ${all.length}` : `${all.length} tasks`;
   $('#filter-clear').classList.toggle('hidden', !filtersActive());

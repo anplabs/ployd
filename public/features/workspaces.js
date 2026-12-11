@@ -1,6 +1,6 @@
 /* Ployd — workspaces. No build step: native ES module. */
 import { api, esc, toast } from '../core/api.js';
-import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
+import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById } from '../core/state.js';
 import { renderAutonomous } from './autonomous.js';
 import { renderBoard } from './board.js';
 import { defaultEditor } from './desktop.js';
@@ -11,6 +11,7 @@ import { renderRunButton } from './scripts.js';
 import { renderSidebar } from './sidebar.js';
 import { applyPanes, noteRepoTab, noteSuperTab, renderTabStrip } from './tabs.js';
 import { closeWorkspaceMenu } from './workspace-menu.js';
+import { renderWorktreeBar, renderWorktreeScope } from './worktrees.js';
 
 
 // ---------- workspaces / super view ----------
@@ -24,7 +25,9 @@ function loadView() {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY));
     if (v && v.mode === 'workspace' && state.repos.some((r) => r.id === v.repoId)) {
-      return { mode: 'workspace', repoId: v.repoId };
+      return worktreeById(v.repoId, v.worktreeId)
+        ? { mode: 'workspace', repoId: v.repoId, worktreeId: v.worktreeId }
+        : { mode: 'workspace', repoId: v.repoId };
     }
   } catch { /* ignore malformed storage */ }
   return { mode: 'super' };
@@ -41,9 +44,34 @@ function setView(view) {
 // Every surface that switches workspace goes through here — the sidebar, ⌘K,
 // the header's switcher, a Super View card, a tab — which is what keeps the
 // rail, the strip and the board from ever disagreeing.
-const enterWorkspace = (repoId) => {
+//
+// `worktreeId` picks the checkout scope (features/worktrees.js): a worktree
+// workspace's id, or null for the repo root. Left out, the repo opens in the
+// scope it was last in, so a tab or a sidebar click doesn't reset it.
+const SCOPE_KEY = 'ployd.worktreeScope';
+function rememberedScope(repoId) {
+  try {
+    const wid = (JSON.parse(localStorage.getItem(SCOPE_KEY)) || {})[repoId];
+    return worktreeById(repoId, wid) ? wid : null;
+  } catch { return null; }
+}
+function rememberScope(repoId, worktreeId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SCOPE_KEY)) || {};
+    if (worktreeId) all[repoId] = worktreeId;
+    else delete all[repoId];
+    localStorage.setItem(SCOPE_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable — non-fatal */ }
+}
+const enterWorkspace = (repoId, worktreeId) => {
   noteRepoTab(repoId);
-  setView({ mode: 'workspace', repoId });
+  // Left out: the scope already on screen for this repo (a boot restore, a tab
+  // click on the board in front), else the one it was last in.
+  const keep = state.view.mode === 'workspace' && state.view.repoId === repoId && worktreeById(repoId, state.view.worktreeId)
+    ? state.view.worktreeId : null;
+  const wid = worktreeId === undefined ? keep || rememberedScope(repoId) : worktreeById(repoId, worktreeId)?.id || null;
+  rememberScope(repoId, wid);
+  setView(wid ? { mode: 'workspace', repoId, worktreeId: wid } : { mode: 'workspace', repoId });
 };
 const exitWorkspace = () => { noteSuperTab(); setView({ mode: 'super' }); };
 // The workspace open when a New Task / Brief / Linear modal is launched, so
@@ -119,6 +147,7 @@ async function refreshRepoWorktreesCard(repoId, force) {
   try { ({ worktrees } = await api('GET', `/api/repos/${repoId}/worktrees`)); } catch { /* stays [] */ }
   state.worktreesByRepo.set(repoId, worktrees);
   if (state.view.mode === 'super') renderSuperView();
+  else if (state.view.repoId === repoId) renderWorktreeBar();
   if (!$('#modal-workspace').classList.contains('hidden') && state.view.repoId === repoId) renderWorkspaceWorktreeList(repoId);
 }
 
@@ -273,14 +302,21 @@ function renderWorkspaceHeader() {
   // The Run button follows the workspace: it reads this checkout's package.json
   // scripts (and hides itself when there are none, or the plugin is off).
   renderRunButton();
-  const branch = state.repoBranchByRepo.get(repo.id);
+  // The checkout switcher and, in a worktree scope, the worktree's own bar.
+  renderWorktreeScope();
+  const scoped = scopedWorktree();
   const remoteUrl = state.repoRemoteUrlByRepo.get(repo.id);
   const ab = state.repoAheadBehindByRepo.get(repo.id) || {};
   const avatarUrl = githubAvatarUrl(remoteUrl);
   const avatar = $('#workspace-avatar');
   avatar.classList.toggle('hidden', !avatarUrl);
   if (avatarUrl) avatar.src = avatarUrl;
-  $('#workspace-branch-chip').innerHTML = branch && branch !== 'loading'
+  // In a worktree scope the chip names the worktree's branch: that is the
+  // checkout every header action now acts on.
+  const branch = scoped ? scoped.branch : state.repoBranchByRepo.get(repo.id);
+  $('#workspace-branch-chip').innerHTML = scoped
+    ? `<span class="chip" title="${esc(scoped.path)}">${icon('git-branch')} ${esc(branch)}</span>`
+    : branch && branch !== 'loading'
     ? (remoteUrl
       ? `<a class="chip" href="${esc(remoteUrl)}/tree/${esc(encodeURIComponent(branch))}" target="_blank" rel="noopener" title="Open this branch on GitHub">${icon('git-branch')} ${esc(branch)}</a>${aheadBehindHtml(ab.ahead, ab.behind)}`
       : `<span class="chip">${icon('git-branch')} ${esc(branch)}</span>${aheadBehindHtml(ab.ahead, ab.behind)}`)
@@ -323,4 +359,4 @@ function openWorkspacePopover() {
   refreshRepoWorktreesCard(repo.id, true);
 }
 
-export { currentWorkspaceRepoId, enterWorkspace, exitWorkspace, githubAvatarUrl, loadView, makeSortable, openWorkspacePopover, refreshRepoBranchCard, refreshRepoWorktreesCard, renderSuperView, renderView, reorderRepos };
+export { aheadBehindHtml, currentWorkspaceRepoId, enterWorkspace, exitWorkspace, githubAvatarUrl, loadView, makeSortable, openWorkspacePopover, refreshRepoBranchCard, refreshRepoWorktreesCard, renderSuperView, renderView, reorderRepos };

@@ -128,22 +128,31 @@ function sanitize(ids: unknown): string[] {
 // when Settings > "Assign to me" is on. Read from `db.settings` at call time
 // (not baked into the ADDONS literal) so toggling the setting takes effect on
 // the next dispatch without needing to touch the addon selection itself.
-function pullRequestInstruction(base: string): string {
-  if (!db.settings.assignPrToSelf) return base;
-  return `${base}\n- Assign the pull request to yourself: pass \`--assignee @me\` to \`gh pr create\`` +
+function pullRequestInstruction(base: string, prBase?: string | null): string {
+  let text = base;
+  // Without --base, gh targets the repo's default branch, so a card cut from a
+  // feature branch (a stacked card, see server/worktrees.ts) would open a PR to
+  // main carrying every commit of that feature branch.
+  if (prBase) {
+    text += `\n- Target the pull request at \`${prBase}\`: pass \`--base ${prBase}\` to \`gh pr create\`.` +
+      ` If the remote does not have \`${prBase}\` yet, push it first (\`git push -u origin ${prBase}\`).`;
+  }
+  if (!db.settings.assignPrToSelf) return text;
+  return `${text}\n- Assign the pull request to yourself: pass \`--assignee @me\` to \`gh pr create\`` +
     ' (or run `gh pr edit <number> --add-assignee @me` if it already exists).';
 }
 
 // Build the block of extra instructions appended to a prompt for the given ids.
-// `prDraft` swaps the `pull_request` add-on to its draft-PR wording when set.
+// `prDraft` swaps the `pull_request` add-on to its draft-PR wording when set;
+// `prBase` names the branch the PR must target (worktrees.prBaseFor).
 // Returns '' when nothing is selected so the prompt is left untouched.
-function instructionsFor(ids: string[] = [], opts: { prDraft?: boolean } = {}): string {
+function instructionsFor(ids: string[] = [], opts: { prDraft?: boolean; prBase?: string | null } = {}): string {
   const chosen = sanitize(ids).map((i) => byId.get(i)!);
   if (!chosen.length) return '';
   const blocks = chosen.map((a) => {
     if (a.id !== 'pull_request') return `## ${a.label}\n${a.instruction}`;
     const base = opts.prDraft && a.draftInstruction ? a.draftInstruction : a.instruction;
-    return `## ${a.label}\n${pullRequestInstruction(base)}`;
+    return `## ${a.label}\n${pullRequestInstruction(base, opts.prBase)}`;
   });
   return '\n\n---\n\n# Additional instructions\n\n' + blocks.join('\n\n');
 }

@@ -1,13 +1,15 @@
 /* Ployd — sidebar. No build step: native ES module. */
 import { agentBadge, esc, relativeTime } from '../core/api.js';
-import { $, icon, isGroomingLive, isOrchestrationLive, pendingPermissions, state } from '../core/state.js';
+import { $, icon, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, state } from '../core/state.js';
 import { openContextMenu } from './context-menu.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
 import { openReposModal } from './repos-modal.js';
+import { openTaskModalWith } from './task-modal.js';
 import { activeTabKey } from './tabs.js';
 import { STATUS_LABEL, focusSession, openNewSessionMenu, sessionsForRepo } from './terminal.js';
 import { currentLayout } from './theme.js';
 import { enterWorkspace, exitWorkspace, githubAvatarUrl, refreshRepoBranchCard } from './workspaces.js';
+import { openNewWorktreeModal } from './worktrees.js';
 
 
 // ---------- project sidebar ("sidebar" layout) ----------
@@ -292,21 +294,116 @@ function sidebarOrgEntries(repos) {
 // Not cards — they have no column and no board state — and clicking one jumps
 // straight into that shell.
 function sessionsHtml(repoId) {
-  const list = sessionsForRepo(repoId);
+  const wtPaths = new Set(repoWorktrees(repoId).map((w) => w.path));
+  const list = sessionsForRepo(repoId).filter((s) => !wtPaths.has(s.cwd));
   if (!list.length) return '';
   const key = `sessions:${repoId}`;
   const shown = expandedGroups.has(key) ? list : list.slice(0, SIDEBAR_MAX_ROWS);
   const activeKey = activeTabKey();
   return `
       <div class="sb-sessions">
-        ${shown.map((s) => `
+        ${shown.map((s) => sessionRowHtml(s, activeKey)).join('')}
+        ${list.length > SIDEBAR_MAX_ROWS ? moreRowHtml(key, list.length) : ''}
+      </div>`;
+}
+
+// A repo's worktree workspaces (features/worktrees.js), nested under its row
+// above the sessions. Each one is a small tree: the worktree row (clicking it
+// opens the project's board scoped to that checkout), then what lives in it.
+// Shared cards are leaves. A stacked card sits under the card whose branch it
+// was cut from, so the tree reads like the PR stack it will become. The
+// terminal sessions open in the worktree come last. A worktree is open until
+// you fold it, like an org.
+const sidebarWorktreeCollapsed = new Set();
+
+// The rail's glyph for one card in a worktree tree.
+function cardGlyph(t) {
+  if (pendingPermissions(t.id).length) return glyph('needs');
+  if (t.status === 'running' || t.status === 'code_review') return glyph('working');
+  if (t.status === 'validation' || t.status === 'failed') return glyph('done', t.status === 'failed');
+  return glyph(null);
+}
+
+// The cards of one worktree as a forest: a stacked card's parent is the card in
+// the same worktree whose branch it was cut from. Anything else (shared cards,
+// cards stacked on the worktree branch, a parent that is gone) is a root.
+function worktreeForest(w) {
+  const cards = [...state.tasks.values()]
+    .filter((t) => t.worktreeId === w.id && !t.archived)
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  const byBranch = new Map(cards.filter((t) => t.useWorktree && t.branch).map((t) => [t.branch, t]));
+  const children = new Map();
+  const roots = [];
+  for (const t of cards) {
+    const parent = t.useWorktree && t.baseBranch && t.baseBranch !== w.branch ? byBranch.get(t.baseBranch) : null;
+    if (parent && parent !== t) {
+      if (!children.has(parent.id)) children.set(parent.id, []);
+      children.get(parent.id).push(t);
+    } else roots.push(t);
+  }
+  return { cards, roots, children };
+}
+
+function cardNodeHtml(t, children, depth) {
+  const active = openItemId() === t.id;
+  const kids = children.get(t.id) || [];
+  return `
+        <button class="sb-session sb-tree-card${active ? ' active' : ''}${t.status === 'done' ? ' is-done' : ''}" data-task="${esc(t.id)}"
+                style="--depth:${depth}" title="${esc(`${t.title}\n${t.useWorktree ? `${t.branch || 'Own branch'}, stacked on ${t.baseBranch || 'the worktree branch'}` : 'Runs in the worktree'}`)}">
+          ${cardGlyph(t)}
+          ${t.useWorktree ? `<span class="sb-worktree-icon">${icon('layers')}</span>` : ''}
+          <span class="sb-session-label">${esc(t.title)}</span>
+        </button>${kids.map((k) => cardNodeHtml(k, children, depth + 1)).join('')}`;
+}
+
+function sessionRowHtml(s, activeKey) {
+  return `
         <button class="sb-session${activeKey === `session:${s.id}` ? ' active' : ''}" data-session="${esc(s.id)}"
                 title="${esc(`${s.label} — ${STATUS_LABEL[s.status]}\n${s.cwd}`)}">
           <span class="term-dot ${esc(s.status)}"></span>
           <span class="sb-session-label">${esc(s.label)}</span>
           ${s.status === 'exited' ? '<span class="sb-session-note">closed</span>' : ''}
-        </button>`).join('')}
-        ${list.length > SIDEBAR_MAX_ROWS ? moreRowHtml(key, list.length) : ''}
+        </button>`;
+}
+
+function worktreesHtml(repoId) {
+  const list = repoWorktrees(repoId);
+  if (!list.length) return '';
+  const activeKey = activeTabKey();
+  const onRepo = activeKey === `repo:${repoId}`;
+  const sessions = sessionsForRepo(repoId);
+  return `
+      <div class="sb-sessions sb-worktrees">
+        ${list.map((w) => {
+    const { cards, roots, children } = worktreeForest(w);
+    const shells = sessions.filter((s) => s.cwd === w.path);
+    const live = cards.filter(isLive).length;
+    const open = !sidebarWorktreeCollapsed.has(w.id);
+    const hasBody = cards.length || shells.length;
+    const key = `wt:${w.id}`;
+    const shownRoots = expandedGroups.has(key) ? roots : roots.slice(0, SIDEBAR_MAX_ROWS);
+    return `
+        <div class="sb-wt">
+          <div class="sb-wt-row${onRepo && state.view.worktreeId === w.id ? ' active' : ''}">
+            <button class="sb-wt-twisty" data-worktree-fold="${esc(w.id)}" aria-expanded="${open}"
+                    ${hasBody ? '' : 'disabled'} aria-label="${open ? 'Fold' : 'Unfold'} ${esc(w.name)}">${hasBody ? icon(open ? 'chevron-down' : 'chevron-right') : ''}</button>
+            <button class="sb-session sb-worktree" data-worktree="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
+                    title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}`)}">
+              <span class="sb-worktree-icon">${icon('git-fork')}</span>
+              <span class="sb-session-label">${esc(w.name)}</span>
+              ${live ? `<span class="sb-pill working">${live}</span>` : `<span class="sb-session-note">${!open && cards.length ? cards.length : ''}</span>`}
+            </button>
+            <button class="sb-project-add" data-worktree-task="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
+                    title="New task in ${esc(w.name)}" aria-label="New task in ${esc(w.name)}">${icon('plus')}</button>
+          </div>
+          ${open && hasBody ? `
+          <div class="sb-wt-body">
+            ${shownRoots.map((t) => cardNodeHtml(t, children, 0)).join('')}
+            ${roots.length > SIDEBAR_MAX_ROWS ? moreRowHtml(key, roots.length) : ''}
+            ${shells.map((s) => sessionRowHtml(s, activeKey)).join('')}
+          </div>` : ''}
+        </div>`;
+  }).join('')}
       </div>`;
 }
 
@@ -339,9 +436,12 @@ function projectHtml(r, inOrg, agents) {
               ${!needs && !working ? glyph(st, mine.some((a) => a.failed)) : ''}
             </span>
           </button>
+          <button class="sb-project-add" data-new-worktree="${esc(r.id)}"
+                  title="New worktree on ${esc(r.name)}" aria-label="New worktree on ${esc(r.name)}">${icon('git-fork')}</button>
           <button class="sb-project-add" data-new-session="${esc(r.id)}"
                   title="New terminal session on ${esc(r.name)}" aria-label="New terminal session on ${esc(r.name)}">${icon('terminal')}</button>
         </div>
+        ${worktreesHtml(r.id)}
         ${sessionsHtml(r.id)}
       </div>`;
 }
@@ -422,6 +522,23 @@ export function init() {
     if (e.target.closest('[data-seen-all]')) { markAllSeen(); return; }
     // The project row's terminal button sits inside the row, so it's checked
     // before the project button itself.
+    const addWorktree = e.target.closest('[data-new-worktree]');
+    if (addWorktree) { openNewWorktreeModal(addWorktree.dataset.newWorktree); return; }
+    const fold = e.target.closest('[data-worktree-fold]');
+    if (fold) {
+      const id = fold.dataset.worktreeFold;
+      if (sidebarWorktreeCollapsed.has(id)) sidebarWorktreeCollapsed.delete(id);
+      else sidebarWorktreeCollapsed.add(id);
+      renderSidebar();
+      return;
+    }
+    const wtTask = e.target.closest('[data-worktree-task]');
+    if (wtTask) {
+      const repoId = wtTask.dataset.worktreeRepo;
+      enterWorkspace(repoId, wtTask.dataset.worktreeTask);
+      openTaskModalWith({ repoId, worktreeId: wtTask.dataset.worktreeTask, useWorktree: false });
+      return;
+    }
     const addSession = e.target.closest('[data-new-session]');
     if (addSession) { openNewSessionMenu(addSession.dataset.newSession, addSession); return; }
     const more = e.target.closest('[data-more]');
@@ -434,6 +551,8 @@ export function init() {
     }
     const sessionBtn = e.target.closest('[data-session]');
     if (sessionBtn) { focusSession(sessionBtn.dataset.session); return; }
+    const wtBtn = e.target.closest('[data-worktree]');
+    if (wtBtn) { enterWorkspace(wtBtn.dataset.worktreeRepo, wtBtn.dataset.worktree); return; }
     const orgBtn = e.target.closest('[data-org]');
     if (orgBtn) {
       const key = orgBtn.dataset.org;

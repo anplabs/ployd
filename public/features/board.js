@@ -7,6 +7,7 @@ import { filtersActive, groomingMatchesFilters, groomingsForRepo, orchestrationM
 import { pluginInstalled } from './settings.js';
 import { renderSidebar } from './sidebar.js';
 import { renderTabStrip } from './tabs.js';
+import { taskInScope } from './worktrees.js';
 import { renderSuperView } from './workspaces.js';
 
 
@@ -23,7 +24,8 @@ function renderBoard() {
   if (state.view.mode !== 'workspace') { renderSuperView(); return; }
   updateFilterMeta();
   const board = $('#board');
-  const repoTasks = tasksForRepo(state.view.repoId);
+  // In a worktree scope only that worktree's cards (features/worktrees.js).
+  const repoTasks = tasksForRepo(state.view.repoId).filter(taskInScope);
   const repoGroomings = groomingsForRepo(state.view.repoId);
   const repoOrchestrations = orchestrationsForRepo(state.view.repoId);
   const showGrooming = pluginInstalled('grooming') || repoGroomings.length > 0;
