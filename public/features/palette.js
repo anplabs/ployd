@@ -12,6 +12,7 @@ import { openOrchestrateModal } from './orchestrate.js';
 import { openRepoSettingsModal } from './repo-settings.js';
 import { openReposModal } from './repos-modal.js';
 import { scriptCommands } from './scripts.js';
+import { gitCommands } from './git-actions.js';
 import { openSettingsModal } from './settings-modal.js';
 import { pluginInstalled } from './settings.js';
 import { openShortcutsModal } from './shortcuts.js';
@@ -73,6 +74,8 @@ function paletteCommands() {
         { label: 'Open Terminal', hint: 'A shell on this workspace checkout', icon: 'terminal', run: () => openTerminalAt(state.view.repoId, scopePath()) },
         // One per package script of the workspace in front (Node Scripts plugin).
         ...scriptCommands(),
+        // Pull / Push / Fetch / Stash / Commit on the checkout in scope.
+        ...gitCommands(),
         // New Worktree, and a switch to each worktree of this project.
         ...worktreeCommands(),
         // One entry per agent CLI installed here, so "new claude session" is a

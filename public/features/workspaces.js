@@ -5,6 +5,7 @@ import { renderAutonomous } from './autonomous.js';
 import { renderBoard } from './board.js';
 import { defaultEditor } from './desktop.js';
 import { groomingsForRepo, orchestrationsForRepo, tasksForRepo } from './filters.js';
+import { renderGitButton } from './git-actions.js';
 import { renderHome } from './home.js';
 import { openReposModal, renderRepoList } from './repos-modal.js';
 import { renderRunButton } from './scripts.js';
@@ -302,6 +303,8 @@ function renderWorkspaceHeader() {
   // The Run button follows the workspace: it reads this checkout's package.json
   // scripts (and hides itself when there are none, or the plugin is off).
   renderRunButton();
+  // The Git button's changed-files badge, for the checkout in scope.
+  renderGitButton();
   // The checkout switcher and, in a worktree scope, the worktree's own bar.
   renderWorktreeScope();
   const scoped = scopedWorktree();

@@ -2420,6 +2420,30 @@ a.chip.pr:hover { border-color: currentColor; }
 .quick-menu-empty p { margin: 0 0 6px; }
 .quick-menu-empty p:last-child { margin-bottom: 0; }
 
+/* ── quick git actions (features/git-actions.js) ──
+   The header's Git button carries a count of uncommitted files, so a checkout
+   with work on it shows from the header without opening anything. */
+.git-btn { position: relative; }
+.git-badge {
+  min-width: 16px; height: 16px; padding: 0 5px; margin-left: 2px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent); color: var(--bg-raised);
+  font-size: 10.5px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.git-menu { min-width: 300px; }
+.git-menu-head { display: flex; align-items: center; gap: 6px; }
+.git-menu-head .icon { width: 13px; height: 13px; flex: none; }
+.git-menu-branch { color: var(--text); font-family: var(--mono); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.git-menu-sync { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-weight: 400; white-space: nowrap; }
+.git-menu-sync .icon { width: 11px; height: 11px; }
+.git-commit { display: flex; gap: 6px; padding: 4px 6px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--hairline); }
+.git-commit input { flex: 1; min-width: 0; font-size: 12.5px; padding: 6px 8px; }
+.git-commit .btn { padding: 5px 10px; font-size: 12px; gap: 4px; }
+.git-commit .btn .icon { width: 13px; height: 13px; }
+.quick-menu-item[aria-disabled="true"] { cursor: default; }
+.quick-menu-item.disabled .quick-menu-item-label,
+.quick-menu-item.disabled > .icon { opacity: .45; }
+
 /* ── keyboard shortcut hints, shared by the palette and the help modal ── */
 .kbd {
   display: inline-flex; align-items: center; justify-content: center;
