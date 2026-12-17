@@ -38,6 +38,7 @@ import * as terminal from './terminal';
 import * as sessionAgents from './sessionAgents';
 import * as desktop from './desktop';
 import * as scripts from './scripts';
+import * as gitActions from './gitActions';
 import * as usage from './usage';
 import * as resources from './resources';
 import * as taskService from './tasks';
@@ -1228,6 +1229,50 @@ app.post('/api/repos/:id/scripts/run', async (req: Request, res: Response) => {
     res.json(terminal.create({ cwd: target, repoId: repo.id, command, cols, rows }));
   } catch (e) {
     err(res, 500, (e as Error).message);
+  }
+});
+
+// ---------- quick git actions (the workspace header's Git button) ----------
+
+// The task currently running an agent in `target`, if any. A quick action that
+// changes files (pull, commit, stash) is refused while one is: the agent would
+// be editing a tree that just moved under it.
+function liveTaskIn(target: string): Task | undefined {
+  const want = path.resolve(target);
+  return db.tasks.find((t) => runner.isRunning(t.id) && path.resolve(t.worktreePath || t.repoPath) === want);
+}
+
+// Branch, upstream, ahead/behind, changed files and stash count for the
+// checkout in scope: what the Git menu shows before you pick anything.
+app.get('/api/repos/:id/git', async (req: Request, res: Response) => {
+  const repo = db.repos.find((r) => r.id === req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  const target = await resolveRepoTarget(repo, req.query.path);
+  if (!target) return err(res, 404, 'Path not found');
+  try {
+    res.json({ path: target, busy: liveTaskIn(target)?.title || null, ...(await gitActions.status(target)) });
+  } catch (e) {
+    err(res, 500, (e as Error).message);
+  }
+});
+
+// Runs one allowlisted operation (gitActions.OPS) on that checkout. The body
+// names the op; the argv is fixed server-side, and only a commit's message
+// travels from the request, as the value of `-m` through execFile.
+app.post('/api/repos/:id/git/:op', async (req: Request, res: Response) => {
+  const op = req.params.op;
+  if (!gitActions.isOp(op)) return err(res, 404, 'Unknown git action');
+  const repo = db.repos.find((r) => r.id === req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  const target = await resolveRepoTarget(repo, req.body?.path);
+  if (!target) return err(res, 404, 'Path not found');
+  const live = gitActions.touchesWorktree(op) ? liveTaskIn(target) : undefined;
+  if (live) return err(res, 409, `"${live.title}" is running in this checkout. Stop it first`);
+  try {
+    res.json(await gitActions.perform(target, op, { message: req.body?.message }));
+  } catch (e) {
+    const status = e instanceof gitActions.GitActionError ? e.status : 500;
+    err(res, status, (e as Error).message);
   }
 });
 

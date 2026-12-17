@@ -43,6 +43,7 @@ static with **no build step** (see Conventions).
 | `server/programStatus.ts` | OSC 7501 (Program Status Protocol) for terminal sessions: a chunk parser for the reports an agent prints, and the rules that turn them into a session's status. Pure; `terminal.ts` owns the side effects (see "Terminal sessions"). |
 | `server/desktop.ts` | Desktop hand-offs for the workspace quick actions: reveal a checkout in the OS file manager, or open it in the user's IDE (see "Workspace quick actions"). |
 | `server/scripts.ts` | Reads a checkout's `package.json` scripts and the package manager that runs them, and turns a script *name* into a command line (see "Package scripts"). Runs nothing itself. |
+| `server/gitActions.ts` | Quick git actions behind the workspace header's **Git** button: a closed allowlist of ops (fetch / pull `--ff-only` / push / commit-all / stash / stash pop) with fixed argv, the checkout's status (porcelain v2), and a per-checkout lock (see "Quick git actions"). |
 | `server/sessionAgents.ts` | The user's own terminal-session agents (`Settings.sessionAgents`): sanitizing the list, the id → command lookup, and the PATH check behind the picker's "not found" mark (see "Terminal sessions"). Runs nothing itself. |
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
 | `server/github.ts` | `gh` CLI integration: read-only lookup of a task's pull request, its merge-safety check, the merge itself, and the `mergeable/<n>` grade label. |
@@ -68,6 +69,7 @@ static with **no build step** (see Conventions).
 | `public/app.js` | UI **entry only**: imports the feature modules, calls each one's `init()` in a fixed order, then `boot()`. Don't grow it — new behavior belongs in a feature module. |
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
+| `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash, Open terminal) and the ⌘K "Git: …" commands. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
 | `public/features/list-view.js` | The board's list view: the same cards as one table grouped by column, sortable, with collapsible groups. Shares `#board` with the Kanban; which one shows is a per-device preference (see "Board and list views"). |
@@ -831,6 +833,36 @@ it hides itself again for a checkout with no scripts.
   and `renderPluginState()`; the session itself is spawned through `terminal.openSession`,
   the shared "mount the pane, size it, POST, put the view back on failure" path that
   `newSession` also uses.
+
+## Quick git actions: the workspace's Git button
+
+Agents leave work on a checkout, and what you do with it next is usually one of
+five things. The header's **Git** button (next to Terminal, core rather than a
+plugin) does them on the checkout in scope (the open worktree, or the repo root)
+without a terminal. Its badge counts uncommitted files.
+
+- **`server/gitActions.ts`** is the single source of truth, and it is an
+  **allowlist, not a git proxy**. `POST /api/repos/:id/git/:op` takes one of
+  `OPS` (`fetch`, `pull`, `push`, `commit`, `stash`, `stash-pop`), and each maps
+  to a fixed argv. The only request text that reaches git is a commit message,
+  passed as the value of `-m` through `execFile` (no shell, control characters
+  refused). An unknown op 404s. `GET /api/repos/:id/git` returns the status the
+  menu draws (branch, upstream, ahead/behind, changed, conflicted, stashes,
+  remotes, and `busy`).
+- **Nothing destroys work.** Pull is `--ff-only`, push is never forced (the
+  first push publishes with `--set-upstream`), commit is `add --all` + `commit`,
+  and stash keeps untracked files. Rebase, reset and branch surgery stay in the
+  terminal, which the menu links to. Every call runs with
+  `GIT_TERMINAL_PROMPT=0`, so a missing credential fails with git's message
+  instead of hanging the request.
+- **It stays out of a live run's way.** Ops that change the tree (pull, commit,
+  stash, pop) answer `409` while a task is running in that same checkout
+  (`liveTaskIn` in `index.ts`). Fetch and push only move refs, so they are
+  allowed. One op per checkout at a time (`inFlight`), so a double click can't
+  interleave two writes to the index.
+- Both routes resolve their checkout through `resolveRepoTarget`, like the
+  reveal/editor/scripts ones, so they can't be pointed at an arbitrary
+  directory.
 
 ## Terminal sessions (drive an agent by hand)
 

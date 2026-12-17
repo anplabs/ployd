@@ -4170,3 +4170,136 @@ test('index: PATCH /api/repos/:id stores workspace settings and clears them when
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test('gitActions: parseStatus reads branch, upstream, ahead/behind and changed files from porcelain v2', () => {
+  const gitActions = require('../server/gitActions');
+  const out = [
+    '# branch.oid 0123456789abcdef',
+    '# branch.head feat/x',
+    '# branch.upstream origin/feat/x',
+    '# branch.ab +2 -1',
+    '1 .M N... 100644 100644 100644 aaa bbb src/a.ts',
+    'u UU N... 100644 100644 100644 100644 aaa bbb ccc src/b.ts',
+    '? notes.md',
+  ].join('\n');
+  assert.deepStrictEqual(gitActions.parseStatus(out), {
+    branch: 'feat/x', detached: false, upstream: 'origin/feat/x', ahead: 2, behind: 1, changed: 3, conflicted: 1,
+  });
+  const detached = gitActions.parseStatus('# branch.oid abc\n# branch.head (detached)\n');
+  assert.strictEqual(detached.detached, true);
+  assert.strictEqual(detached.branch, null);
+  assert.strictEqual(detached.ahead, null, 'no upstream, no ahead/behind');
+  assert.strictEqual(detached.changed, 0);
+});
+
+test('gitActions: the op allowlist is closed, and only tree-changing ops count as touching the worktree', () => {
+  const gitActions = require('../server/gitActions');
+  for (const op of ['fetch', 'pull', 'push', 'commit', 'stash', 'stash-pop']) assert.ok(gitActions.isOp(op), op);
+  for (const bad of ['reset', 'push --force', 'rebase', '', null, 42, '../fetch']) assert.ok(!gitActions.isOp(bad), String(bad));
+  assert.ok(gitActions.touchesWorktree('pull') && gitActions.touchesWorktree('commit') && gitActions.touchesWorktree('stash'));
+  assert.ok(!gitActions.touchesWorktree('fetch') && !gitActions.touchesWorktree('push'), 'fetch and push only move refs');
+});
+
+test('gitActions: commit, publish, push, stash, pop and pull run on a real checkout', async () => {
+  const gitActions = require('../server/gitActions');
+  const { execFileSync } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-gitactions-'));
+  const remote = path.join(root, 'remote.git');
+  const repo = path.join(root, 'work');
+  const other = path.join(root, 'other');
+  const g = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args]).toString().trim();
+  try {
+    execFileSync('git', ['init', '-q', '--bare', remote]);
+    execFileSync('git', ['init', '-q', repo]);
+    g(repo, 'config', 'user.email', 't@t.co');
+    g(repo, 'config', 'user.name', 't');
+    g(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    g(repo, 'remote', 'add', 'origin', remote);
+    const branch = g(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+
+    const s = await gitActions.status(repo);
+    assert.strictEqual(s.branch, branch);
+    assert.strictEqual(s.upstream, null);
+    assert.deepStrictEqual(s.remotes, ['origin']);
+    await assert.rejects(() => gitActions.perform(repo, 'commit', { message: 'x' }), /Nothing to commit/);
+    await assert.rejects(() => gitActions.perform(repo, 'pull'), /no upstream/, 'pull needs an upstream');
+
+    // Commit everything: tracked and untracked, message passed verbatim through -m.
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b');
+    await assert.rejects(() => gitActions.perform(repo, 'commit', { message: '   ' }), /commit message/i);
+    await assert.rejects(() => gitActions.perform(repo, 'commit', { message: 'bad\u0000msg' }), /control characters/);
+    const committed = await gitActions.perform(repo, 'commit', { message: '--amend; rm -rf /' });
+    assert.match(committed.message, /Committed 2 files/);
+    assert.strictEqual(g(repo, 'log', '-1', '--format=%s'), '--amend; rm -rf /', 'the message is data, never a flag or a command');
+    assert.strictEqual(committed.status.changed, 0);
+
+    // First push publishes and sets the upstream.
+    const published = await gitActions.perform(repo, 'push');
+    assert.match(published.message, /Published/);
+    assert.strictEqual(published.status.upstream, `origin/${branch}`);
+    assert.strictEqual(g(remote, 'rev-parse', branch), g(repo, 'rev-parse', 'HEAD'));
+
+    // Stash and pop keep untracked files.
+    fs.writeFileSync(path.join(repo, 'c.txt'), 'c');
+    const stashed = await gitActions.perform(repo, 'stash');
+    assert.strictEqual(stashed.status.changed, 0);
+    assert.strictEqual(stashed.status.stashes, 1);
+    assert.ok(!fs.existsSync(path.join(repo, 'c.txt')), 'the untracked file went into the stash');
+    const popped = await gitActions.perform(repo, 'stash-pop');
+    assert.strictEqual(popped.status.stashes, 0);
+    assert.ok(fs.existsSync(path.join(repo, 'c.txt')));
+    fs.rmSync(path.join(repo, 'c.txt'));
+
+    // Someone else pushes; fetch sees it, pull fast-forwards.
+    execFileSync('git', ['clone', '-q', remote, other]);
+    g(other, 'config', 'user.email', 'o@t.co');
+    g(other, 'config', 'user.name', 'o');
+    g(other, 'commit', '-q', '--allow-empty', '-m', 'theirs');
+    g(other, 'push', '-q', 'origin', `HEAD:${branch}`);
+    const fetched = await gitActions.perform(repo, 'fetch');
+    assert.strictEqual(fetched.status.behind, 1);
+    const pulled = await gitActions.perform(repo, 'pull');
+    assert.match(pulled.message, /Pulled 1 commit/);
+    assert.strictEqual(pulled.status.behind, 0);
+
+    // A second op on the same checkout while one runs is refused, not interleaved.
+    const first = gitActions.perform(repo, 'fetch');
+    await assert.rejects(() => gitActions.perform(repo, 'fetch'), /still running/);
+    await first;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('index: the git routes validate the op, the repo and the checkout path', async () => {
+  const store = require('../server/store');
+  const index = require('../server/index');
+  const { execFileSync } = require('child_process');
+  const { server, port } = await index.start(0);
+  const base = `http://127.0.0.1:${port}`;
+  const post = (p: string, body: unknown) => fetch(`${base}${p}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-git-route-'));
+  execFileSync('git', ['init', '-q', dir]);
+  const repo = { id: store.id(), path: dir, name: 's/git', branch: null, addedAt: store.now() };
+  store.db.repos.push(repo);
+  try {
+    const s = await (await fetch(`${base}/api/repos/${repo.id}/git`)).json();
+    assert.strictEqual(s.changed, 0);
+    assert.strictEqual(s.busy, null, 'nothing is running in the checkout');
+    assert.strictEqual((await post(`/api/repos/${repo.id}/git/reset`, {})).status, 404, 'an op outside the allowlist 404s');
+    assert.strictEqual((await post(`/api/repos/nope/git/fetch`, {})).status, 404, 'an unknown repo 404s');
+    assert.strictEqual((await fetch(`${base}/api/repos/${repo.id}/git?path=/etc`)).status, 404, 'a foreign path 404s');
+    assert.strictEqual((await post(`/api/repos/${repo.id}/git/commit`, { path: '/etc', message: 'x' })).status, 404,
+      'and no op runs in one');
+    const noop = await post(`/api/repos/${repo.id}/git/commit`, { message: 'x' });
+    assert.strictEqual(noop.status, 400);
+    assert.match((await noop.json()).error, /Nothing to commit/);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+    store.db.repos = store.db.repos.filter((r: { id: string }) => r.id !== repo.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
