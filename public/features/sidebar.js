@@ -410,7 +410,10 @@ function worktreesHtml(repoId) {
 // One line per project: avatar, name, the checked-out branch (herdr shows a
 // space's branch next to its name), and the status rolled up from its agents.
 // `inOrg` drops the avatar: it is the *organization's* avatar (GitHub serves
-// one per owner), so under an org heading every row would repeat it.
+// one per owner), so under an org heading every row would repeat it. It drops
+// the owner from the name too (`anplabs/intranet` reads `intranet`), for the
+// same reason. The tooltip always carries the full name, so a row truncated by
+// the rail's width can still be read on hover.
 function projectHtml(r, inOrg, agents) {
   const mine = agents.filter((a) => a.repoId === r.id);
   const st = rollup(mine);
@@ -420,7 +423,15 @@ function projectHtml(r, inOrg, agents) {
   const branchText = branch && branch !== 'loading' ? branch : '';
   const needs = mine.filter((a) => a.state === 'needs').length;
   const working = mine.filter((a) => a.state === 'working').length;
-  const tip = [r.path, st ? `${STATE_TEXT[st]}: ${mine.filter((a) => a.state === st).length}` : 'Nothing running'].join('\n');
+  const org = inOrg ? repoOrg(r.id) : null;
+  const prefix = org ? `${org.label}/` : '';
+  const shortName = prefix && r.name.toLowerCase().startsWith(prefix.toLowerCase()) && r.name.length > prefix.length
+    ? r.name.slice(prefix.length) : r.name;
+  const tip = [
+    branchText ? `${r.name} (${branchText})` : r.name,
+    r.path,
+    st ? `${STATE_TEXT[st]}: ${mine.filter((a) => a.state === st).length}` : 'Nothing running',
+  ].join('\n');
   return `
       <div class="sb-project">
         <div class="sb-project-row${active ? ' active' : ''}">
@@ -428,7 +439,7 @@ function projectHtml(r, inOrg, agents) {
             ${avatarUrl
             ? `<img class="sidebar-avatar" src="${esc(avatarUrl)}" alt="" loading="lazy">`
             : `<span class="sidebar-project-icon">${icon('folder')}</span>`}
-            <span class="sb-project-name">${esc(r.name)}</span>
+            <span class="sb-project-name">${esc(shortName)}</span>
             ${branchText ? `<span class="sb-project-branch">${esc(branchText)}</span>` : ''}
             <span class="sb-project-status">
               ${needs ? `<span class="sb-pill needs">${needs}</span>` : ''}
