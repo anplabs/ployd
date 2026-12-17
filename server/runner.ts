@@ -12,6 +12,7 @@ import * as groomer from './groomer';
 import * as orchestrator from './orchestrator';
 import * as reviewer from './reviewer';
 import * as github from './github';
+import * as git from './git';
 import { askPrompt } from './ask';
 import * as memory from './memory';
 import * as permissions from './permissions';
@@ -800,6 +801,48 @@ function maybeCodeReview(task: Task): void {
 }
 
 /**
+ * Which branch a finished run should be tracked under, or null to keep the
+ * task's current `branch`. Pure, so the rule is testable without git.
+ *
+ * `task.branch` is what every PR lookup keys on (`gh pr list --head <branch>`),
+ * but the server only sets it when it creates a worktree. A run without one —
+ * or a run that switched branches inside its worktree — can push and open its
+ * PR from a branch the server never heard of, and the board then shows no PR
+ * at all. Reading the checkout's branch when the run ends closes that gap.
+ *
+ * A detached HEAD and the repo's mainline branches (`excluded`: the remote's
+ * default branch, `main`/`master`, the task's base branch) are never adopted: a
+ * run that stayed on them opened no PR of its own, and `--head main` can match
+ * an unrelated PR (a release PR, or a fork's PR from its own `main`).
+ */
+function branchToTrack(current: string | null, known: string | null, excluded: (string | null | undefined)[]): string | null {
+  if (!current || current === 'HEAD') return null; // unreadable, or a detached HEAD
+  if (current === known) return null;
+  if (excluded.includes(current)) return null;
+  return current;
+}
+
+// Re-read the branch the run left its checkout on and adopt it (see
+// branchToTrack). Best-effort: never rejects, and a checkout that isn't a git
+// repo (or a git that fails) just leaves the task as it was.
+async function trackCheckoutBranch(task: Task): Promise<void> {
+  const dir = task.worktreePath || task.repoPath;
+  if (!dir) return;
+  try {
+    const current = await git.currentBranch(dir);
+    if (!current || current === 'HEAD' || current === task.branch) return;
+    const excluded = [await git.defaultBranch(task.repoPath), 'main', 'master', task.baseBranch];
+    const branch = branchToTrack(current, task.branch, excluded);
+    if (!branch) return;
+    task.branch = branch;
+    record(task, { type: 'proc', text: `Tracking branch ${branch} (the run left its checkout on it)` });
+    emitTask(task);
+  } catch (e) {
+    console.warn('[runner] could not read the checkout branch:', (e as Error).message);
+  }
+}
+
+/**
  * Dispatch a task: spawn its agent CLI in the task's working directory and
  * stream the NDJSON output into the task log + SSE bus. `prompt` is the text sent
  * on stdin; `resume` continues an existing session.
@@ -841,6 +884,11 @@ function dispatch(task: Task, prompt: string, { resume = false }: { resume?: boo
 // record alone (see reattachAll).
 function dispatchExit(task: Task, adapter: AgentAdapter): (info: ExitInfo) => void {
   return ({ code, signal, stopped, sawResult, stderrTail, fallbackError }) => {
+    // Whatever the outcome, learn the branch the run left its checkout on —
+    // a run that failed or was stopped late may still have pushed and opened
+    // its PR. The Code Review hand-off below waits for it: it looks the PR up
+    // by that branch.
+    const tracked = trackCheckoutBranch(task);
     if (signal || stopped) {
       task.status = 'ready';
       task.lastOutcome = 'stopped';
@@ -855,7 +903,7 @@ function dispatchExit(task: Task, adapter: AgentAdapter): (info: ExitInfo) => vo
       task.lastOutcome = 'success';
       record(task, { type: 'proc', text: `Run finished (${exitText(code)})` });
       maybeDistill(task);
-      maybeCodeReview(task);
+      void tracked.then(() => maybeCodeReview(task));
     } else {
       task.status = 'failed';
       task.lastOutcome = 'error';
@@ -1276,6 +1324,7 @@ export {
   dispatch,
   codeReview,
   maybeCodeReview,
+  branchToTrack,
   groom,
   orchestrate,
   ask,

@@ -42,6 +42,18 @@ async function currentBranch(repoPath: string): Promise<string | null> {
   }
 }
 
+// The remote's default branch (what `origin/HEAD` points at, e.g. `main`), or
+// null when the clone never recorded one (a repo that was `git init`ed and had
+// its remote added later has no `origin/HEAD`). Read-only, never throws.
+async function defaultBranch(repoPath: string): Promise<string | null> {
+  try {
+    const ref = await git(repoPath, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+    return ref.replace(/^origin\//, '') || null;
+  } catch {
+    return null;
+  }
+}
+
 // The full commit SHA at HEAD in a working directory (a repo or a worktree), or
 // null if it can't be read. The autonomous review loop uses it to tell whether a
 // review pass actually committed a change (HEAD advanced) or left the branch as-is.
@@ -514,6 +526,7 @@ export {
   isGitRepo,
   userName,
   currentBranch,
+  defaultBranch,
   listBranches,
   createBranch,
   checkoutBranch,

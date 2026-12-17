@@ -2059,6 +2059,18 @@ test('tasks: the Code Review stage is opt-in per task, off by default, and PATCH
   }
 });
 
+test('runner: branchToTrack adopts a run\'s own branch but never the mainline', () => {
+  const runner = require('../server/runner');
+  const excluded = ['main', 'main', 'master', null];
+  assert.strictEqual(runner.branchToTrack('fix/x', null, excluded), 'fix/x', 'a direct run\'s new branch is adopted');
+  assert.strictEqual(runner.branchToTrack('feat/y', 'ployd/x-1', excluded), 'feat/y', 'a switch inside a worktree is followed');
+  assert.strictEqual(runner.branchToTrack('ployd/x-1', 'ployd/x-1', excluded), null, 'an unchanged branch is a no-op');
+  assert.strictEqual(runner.branchToTrack('main', null, excluded), null, 'the default branch is never adopted');
+  assert.strictEqual(runner.branchToTrack('develop', null, ['develop', 'main', 'master', 'develop']), null, 'nor the remote default or base branch');
+  assert.strictEqual(runner.branchToTrack('HEAD', null, excluded), null, 'a detached HEAD is not a branch');
+  assert.strictEqual(runner.branchToTrack(null, 'ployd/x-1', excluded), null, 'an unreadable checkout keeps what the task had');
+});
+
 test('runner: maybeCodeReview only looks for a PR when the task opted in', () => {
   const store = require('../server/store');
   const runner = require('../server/runner');
