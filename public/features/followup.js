@@ -1,6 +1,7 @@
 /* Ployd — followup. No build step: native ES module. */
 import { api, toast } from '../core/api.js';
 import { $, state } from '../core/state.js';
+import { attachSkillMenu } from './skills.js';
 
 
 // ---------- follow-up ----------
@@ -41,6 +42,10 @@ export function init() {
   $('#followup-modal-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#followup-modal-send').click();
   });
+  // A follow-up can name a skill too (server/framing.ts frameFollowUp).
+  const checkoutOf = (t) => (t ? { repoId: t.repoId, path: t.worktreePath || null } : null);
+  attachSkillMenu($('#followup-input'), () => checkoutOf(state.tasks.get(state.openTaskId)));
+  attachSkillMenu($('#followup-modal-input'), () => checkoutOf(followupTarget));
 }
 
 

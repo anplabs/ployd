@@ -28,6 +28,7 @@ import { readMemory } from './ask';
 import * as github from './github';
 import * as linear from './linear';
 import * as repoSpecs from './repoSpecs';
+import * as skills from './skills';
 import * as repoSettings from './repoSettings';
 import * as plugins from './plugins';
 import * as autonomous from './autonomous';
@@ -1193,6 +1194,21 @@ app.post('/api/repos/:id/terminal', async (req: Request, res: Response) => {
   } catch (e) {
     err(res, 500, (e as Error).message);
   }
+});
+
+// ---------- agent skills (the `/name` menu in the task composers) ----------
+
+// The agent skills a checkout can use (server/skills.ts): its own, under
+// .claude/skills, .agents/skills or .codex/skills, then the user's under the
+// home directory. Feeds the `/` menu in the task composers. Read-only, and the
+// checkout goes through resolveRepoTarget like the other checkout routes.
+app.get('/api/repos/:id/skills', async (req: Request, res: Response) => {
+  const repo = db.repos.find((r) => r.id === req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  const target = await resolveRepoTarget(repo, req.query.path);
+  if (!target) return err(res, 404, 'Path not found');
+  const list = skills.discover([target, repo.path]);
+  res.json({ skills: list.map(({ name, description, source, root }) => ({ name, description, source, root })) });
 });
 
 // ---------- package scripts (the checkout's own npm/pnpm run targets) ----------

@@ -43,6 +43,7 @@ static with **no build step** (see Conventions).
 | `server/programStatus.ts` | OSC 7501 (Program Status Protocol) for terminal sessions: a chunk parser for the reports an agent prints, and the rules that turn them into a session's status. Pure; `terminal.ts` owns the side effects (see "Terminal sessions"). |
 | `server/desktop.ts` | Desktop hand-offs for the workspace quick actions: reveal a checkout in the OS file manager, or open it in the user's IDE (see "Workspace quick actions"). |
 | `server/scripts.ts` | Reads a checkout's `package.json` scripts and the package manager that runs them, and turns a script *name* into a command line (see "Package scripts"). Runs nothing itself. |
+| `server/skills.ts` | Agent skills: finds the `SKILL.md` folders a checkout and the home folder have (`.claude/skills`, `.agents/skills`, `.codex/skills`), and adds the instructions of each skill a prompt names with `/name` to the framed prompt (see "Skills"). Reads files only. |
 | `server/gitActions.ts` | Quick git actions behind the workspace header's **Git** button: a closed allowlist of ops (fetch / pull `--ff-only` / push / commit-all / stash / stash pop) with fixed argv, the checkout's status (porcelain v2), and a per-checkout lock (see "Quick git actions"). |
 | `server/sessionAgents.ts` | The user's own terminal-session agents (`Settings.sessionAgents`): sanitizing the list, the id → command lookup, and the PATH check behind the picker's "not found" mark (see "Terminal sessions"). Runs nothing itself. |
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
@@ -70,6 +71,7 @@ static with **no build step** (see Conventions).
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash, Open terminal) and the ⌘K "Git: …" commands. |
+| `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
 | `public/features/list-view.js` | The board's list view: the same cards as one table grouped by column, sortable, with collapsible groups. Shares `#board` with the Kanban; which one shows is a per-device preference (see "Board and list views"). |
@@ -415,6 +417,34 @@ turn one of those cycles into a `ReferenceError`.
 
 `styles.css` and `index.html` are **not yet split** — that is the next phase, and
 until then a feature's markup and CSS still live in those two shared files.
+
+## Skills: `/name` in a task prompt
+
+A skill is a folder with a `SKILL.md` file. The file has YAML frontmatter
+(`name`, `description`) and then markdown instructions. Claude Code, Codex and
+other agents use this format, but each CLI looks in its own folders, and some
+backends do not look at all.
+
+- **Discovery.** `server/skills.ts` scans `.claude/skills`, `.agents/skills`
+  and `.codex/skills` in the checkout, then the same three folders under the
+  home folder. A name is listed once. The project copy wins over the user copy,
+  and an earlier folder wins over a later one. `GET /api/repos/:id/skills`
+  returns the list (name, description, source, root, no absolute paths). The
+  checkout goes through `resolveRepoTarget`, like the other checkout routes.
+- **The menu.** In a composer, type `/` at the start of a word. The menu
+  (`public/features/skills.js`) shows the skills at the caret, and Enter or Tab
+  types `/name ` into the prompt. A query that matches no skill closes the
+  menu, so a path such as `/usr` does not get in the way.
+- **The run.** The task stores only its prompt. At dispatch,
+  `framing.framePrompt` (and `frameFollowUp` for a follow-up) finds each
+  `/name` token that names a skill, reads its `SKILL.md` from this machine, and
+  appends the instructions under a `# Skills` heading with the skill folder.
+  Ployd does this for every backend, so a skill behaves the same on Claude,
+  Codex and Grok. A prompt with no skill token is framed exactly as before.
+- **Limits.** At most 5 skills per prompt, 24,000 characters of instructions
+  per skill, and `SKILL.md` files over 512 KB are skipped. A token is a slash at
+  the start of the text or after whitespace or a bracket. A slash inside a word
+  or followed by another path segment is not a token.
 
 ## Add-ons: how to extend task behavior
 
