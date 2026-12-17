@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import type { AddressInfo } from 'net';
 
 // Detached task runs (docs/specs/detached-runner.md). Each test file under
@@ -510,4 +510,39 @@ test('permission-mcp: it gives up with a deny once the retry window closes', asy
   });
   assert.strictEqual(decision.behavior, 'deny', 'a server that never returns is a deny, never a hang');
   assert.strictEqual(bridge.RETRY_WINDOW_MS, 30 * 60 * 1000, 'the real window matches the server\'s 30-minute deny timeout');
+});
+
+// A run without a worktree has no server-made branch, so the PR lookup (which
+// keys on task.branch) found nothing even when the agent pushed its own branch
+// and opened a PR from it. The branch the run left the checkout on is adopted —
+// unless it is the mainline, which opened no PR of its own.
+test('runner: a finished run tracks the branch it left the checkout on', async () => {
+  const runner = require('../server/runner');
+  const repo = path.join(ROOT, 'git-repo');
+  fs.mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'init');
+
+  const onMain = mkTask('branch-main', { repoPath: repo });
+  const onFeature = mkTask('branch-feature', { repoPath: repo });
+  const restore = withStore([onMain, onFeature], false);
+  try {
+    runner.dispatch(onMain, 'MODE:quick');
+    await until(() => onMain.status !== 'running', 'the run on main to finish');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.strictEqual(onMain.branch, null, 'a run that stayed on main adopts no branch');
+
+    git('checkout', '-q', '-b', 'fix/sidebar-names'); // what the agent did before `gh pr create`
+    runner.dispatch(onFeature, 'MODE:quick');
+    await until(() => onFeature.branch === 'fix/sidebar-names', 'the branch to be tracked');
+    assert.strictEqual(onFeature.status, 'validation');
+    assert.ok(logOf(onFeature.id).some((e) => e.type === 'proc' && /Tracking branch fix\/sidebar-names/.test(String(e.text))),
+      'the log says which branch it now tracks');
+  } finally {
+    restore();
+    // Settle the debounced db.json write now: this is the file's last test, and
+    // test.after deletes the data dir it would write into.
+    require('../server/store').flush();
+  }
 });

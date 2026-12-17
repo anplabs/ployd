@@ -121,6 +121,14 @@ Dispatch runs the prompt fresh; a follow-up with an existing `sessionId` resumes
 same session (`claude --resume`). A worktree is materialized lazily on first dispatch
 when `useWorktree` is set.
 
+`task.branch` is the key for every PR lookup (`gh pr list --head <branch>`). The
+server sets it when it creates the worktree. When a dispatch run ends,
+`runner.trackCheckoutBranch` reads the branch of the checkout again. A run without a
+worktree often pushes a branch of its own and opens its PR from it. The pure function
+`branchToTrack` holds the rule. It never adopts a detached HEAD, `main`, `master`, the
+default branch of the remote, or the base branch of the task. The reason is that
+`--head main` can match an unrelated PR.
+
 With `Settings.detachedRuns` on, a `running` or `code_review` card can outlive the
 server: on boot it is reattached to its still-live process, or settled from the output
 the run left behind (see "Detached runs"). Either way the status is still set only by
