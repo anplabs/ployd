@@ -2,6 +2,7 @@
 import { api, esc, lookup, toast } from '../core/api.js';
 import { $, icon, repoWorktrees, sharesWorktree, state, worktreeById } from '../core/state.js';
 import { renderBoard } from './board.js';
+import { attachSkillMenu } from './skills.js';
 import { repoSettingsFor, wsConfigured, wsTaskDefaults } from './repo-settings.js';
 import { openReposModal } from './repos-modal.js';
 import { currentWorkspaceRepoId } from './workspaces.js';
@@ -671,6 +672,14 @@ export function init() {
   $('#task-create-run').addEventListener('click', () => saveTask(true));
   $('#task-prompt').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#task-create-run').click();
+  });
+  // `/` lists the skills of the checkout the task will run in: a card's own
+  // worktree once it has one, else the picked worktree workspace, else the repo.
+  attachSkillMenu($('#task-prompt'), () => {
+    const repoId = $('#task-repo').value;
+    const task = editingTaskId ? state.tasks.get(editingTaskId) : null;
+    const path = task?.worktreePath || worktreeById(repoId, $('#task-checkout').value)?.path || null;
+    return { repoId, path };
   });
   $('#task-add-repo').addEventListener('click', () => {
     $('#modal-task').classList.add('hidden');

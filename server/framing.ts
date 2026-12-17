@@ -15,6 +15,7 @@ import * as personas from './personas';
 import * as addons from './addons';
 import * as attachments from './attachments';
 import * as repoSpecs from './repoSpecs';
+import * as skills from './skills';
 import * as worktrees from './worktrees';
 import type { Task } from './types';
 
@@ -59,12 +60,26 @@ function specCompletionBlock(task: Task): string {
   return '\n\n---\n\n# Spec completion\n\n' + lines.join('\n');
 }
 
+// The checkouts a task's `/skill` references resolve against: the one it runs
+// in first, then the repo root it was registered from.
+function skillsBlock(task: Task, text: string): string {
+  return skills.promptBlock(text, [task.worktreePath, task.repoPath]);
+}
+
+// A follow-up message to a task's existing session. It is sent as typed, plus
+// the instructions of any skill it names, so `/name` works in a follow-up too.
+function frameFollowUp(task: Task, message: string): string {
+  return message + skillsBlock(task, message);
+}
+
 // Build the full stdin prompt for a fresh (non-resume) dispatch of `task`.
 function framePrompt(task: Task): string {
   // `autoPersona` hands the choice of expert hat to the run itself, so it
   // replaces (rather than augments) any hand-picked persona preamble.
   const who = task.autoPersona ? personas.autoPreamble() : personas.preambleFor(task.personas);
-  let framed = who + task.prompt +
+  // Skills the prompt names with `/name` come right after it, read from this
+  // machine, so every backend gets the same instructions (server/skills.ts).
+  let framed = who + task.prompt + skillsBlock(task, task.prompt) +
     addons.instructionsFor(task.addons, { prDraft: task.prDraft, prBase: worktrees.prBaseFor(task) });
   // List any attached files by absolute path so the session can Read them.
   if (task.attachments?.length) {
@@ -114,4 +129,4 @@ function deriveTitle(prompt: unknown): string {
   return line.length > 60 ? line.slice(0, 57).trimEnd() + '…' : line;
 }
 
-export { framePrompt, frameReviewPrompt, slugify, deriveTitle };
+export { framePrompt, frameFollowUp, frameReviewPrompt, slugify, deriveTitle };

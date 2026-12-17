@@ -175,7 +175,7 @@ export async function dispatchTask(task: Task, message?: string | null): Promise
   await worktrees.prepareCheckout(task, framing.slugify(task.title));
   const followUp = message ? String(message) : null;
   if (followUp && task.sessionId) {
-    runner.dispatch(task, followUp, { resume: true });
+    runner.dispatch(task, framing.frameFollowUp(task, followUp), { resume: true });
   } else {
     // Fresh run of the task prompt — framed (personas + prompt + add-ons +
     // attachments) the same way the autonomous engine frames it.

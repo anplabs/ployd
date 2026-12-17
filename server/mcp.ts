@@ -95,7 +95,7 @@ const TOOL_DEFS = [
       properties: {
         repoId: { type: 'string', description: 'Target repo id (see list_repos).' },
         title: { type: 'string', description: 'Short task title. Optional — left blank, it is derived from the prompt\'s first line.' },
-        prompt: { type: 'string', description: 'The prompt the agent will run.' },
+        prompt: { type: 'string', description: 'The prompt the agent will run. A `/name` token that names a skill in the repo (.claude/skills, .agents/skills, .codex/skills) or the user\'s home directory adds that skill\'s instructions to the run, for every agent.' },
         agent: { type: 'string', description: 'Which backend runs the task: "claude" (default), "codex" or "grok".' },
         model: { type: 'string', description: 'A model for the chosen agent, or "default" for its account default. Claude: sonnet / opus / haiku / fable, or a custom model id configured in Settings. Codex: e.g. gpt-5.6-sol. Grok: grok-build / grok-4.5.' },
         useWorktree: { type: 'boolean', description: 'Run isolated on a ployd/<slug> worktree branch.' },

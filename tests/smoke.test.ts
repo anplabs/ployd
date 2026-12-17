@@ -4315,3 +4315,107 @@ test('index: the git routes validate the op, the repo and the checkout path', as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- skills (server/skills.ts) ----------
+
+// A skill folder with a SKILL.md, the way Claude Code and Codex lay them out.
+function writeSkill(root: string, dir: string, frontmatter: string, body: string): void {
+  fs.mkdirSync(path.join(root, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, dir, 'SKILL.md'), `---\n${frontmatter}\n---\n${body}`);
+}
+
+test('skills: parseFrontmatter reads plain, quoted and folded block values', () => {
+  const skills = require('../server/skills');
+  const { meta, body } = skills.parseFrontmatter(
+    '---\nname: deploy\ndescription: >-\n  Ship the app\n  to staging.\nlicense: "MIT"\nmetadata:\n  version: "1"\n---\n# Deploy\nSteps.');
+  assert.strictEqual(meta.name, 'deploy');
+  assert.strictEqual(meta.description, 'Ship the app to staging.', 'a folded block becomes one line');
+  assert.strictEqual(meta.license, 'MIT', 'quotes are stripped');
+  assert.strictEqual(body, '# Deploy\nSteps.', 'the body follows the frontmatter');
+  assert.deepStrictEqual(skills.parseFrontmatter('# No frontmatter').meta, {}, 'no frontmatter yields {}');
+});
+
+test('skills: discover lists project skills before the user\'s, once per name, across agent roots', () => {
+  const skills = require('../server/skills');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-skills-repo-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-skills-home-'));
+  writeSkill(path.join(repo, '.claude/skills'), 'deploy', 'name: deploy\ndescription: Project deploy', 'project body');
+  writeSkill(path.join(repo, '.agents/skills'), 'lint-fix', 'description: Fix lint', 'agents body');
+  writeSkill(path.join(repo, '.codex/skills'), 'deploy', 'name: deploy\ndescription: Codex copy', 'shadowed');
+  writeSkill(path.join(home, '.claude/skills'), 'deploy', 'name: deploy\ndescription: User deploy', 'shadowed');
+  writeSkill(path.join(home, '.codex/skills'), 'review', 'name: review\ndescription: Review a diff', 'user body');
+  writeSkill(path.join(home, '.claude/skills'), '.trash', 'name: trash', 'hidden folders are skipped');
+  writeSkill(path.join(home, '.claude/skills'), 'bad name!', 'description: no valid name', 'skipped');
+  fs.mkdirSync(path.join(repo, '.claude/skills', 'empty'), { recursive: true }); // no SKILL.md
+
+  const list = skills.discover([repo], { home });
+  const names = list.map((s: { name: string }) => s.name);
+  assert.deepStrictEqual(names, ['deploy', 'lint-fix', 'review'], 'one entry per name, project roots first');
+  const deploy = list[0];
+  assert.strictEqual(deploy.source, 'project');
+  assert.strictEqual(deploy.root, '.claude/skills', '.claude/skills beats .codex/skills');
+  assert.strictEqual(deploy.description, 'Project deploy', 'the project copy beats the user copy');
+  assert.strictEqual(list[1].name, 'lint-fix', 'a missing frontmatter name falls back to the folder name');
+  assert.strictEqual(list[2].source, 'user');
+  assert.strictEqual(list[2].root, '~/.codex/skills');
+  assert.deepStrictEqual(skills.discover([path.join(repo, 'missing')], { home: null }), [], 'a missing checkout is just empty');
+});
+
+test('skills: referencedNames finds /name tokens but not paths', () => {
+  const skills = require('../server/skills');
+  assert.deepStrictEqual(
+    skills.referencedNames('/deploy the app, then run (/review). Also /Deploy again.'),
+    ['deploy', 'review'], 'start, after a bracket, before punctuation, case-insensitive, once each');
+  assert.deepStrictEqual(skills.referencedNames('edit src/api/tasks.ts and /usr/bin/env'), [],
+    'a slash inside a word or followed by another segment is a path');
+  assert.deepStrictEqual(skills.referencedNames(''), []);
+});
+
+test('framing: a /skill in the prompt or a follow-up brings its instructions into the run', () => {
+  const framing = require('../server/framing');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-skills-frame-'));
+  // A name unlikely to exist in the real home folder, which framing also reads.
+  writeSkill(path.join(repo, '.claude/skills'), 'ployd-test-ship', 'name: ployd-test-ship\ndescription: Ship it',
+    '# Ship\nRun scripts/ship.sh.');
+  const task = { id: 'sk', prompt: 'Please /ployd-test-ship the release.', personas: [], addons: [],
+    attachments: [], repoPath: repo, worktreePath: null };
+  const framed = framing.framePrompt(task);
+  assert.ok(framed.startsWith('Please /ployd-test-ship the release.'), 'the prompt is sent as typed');
+  assert.ok(framed.includes('# Skills'), 'a skills block follows');
+  assert.ok(framed.includes('## /ployd-test-ship'), 'named by its slash token');
+  assert.ok(framed.includes('Run scripts/ship.sh.'), 'with the SKILL.md instructions inlined');
+  assert.ok(framed.includes(path.join(repo, '.claude/skills', 'ployd-test-ship')), 'and its folder');
+  assert.ok(!framed.includes('description: Ship it'), 'the frontmatter itself is not inlined');
+
+  const followUp = framing.frameFollowUp(task, 'Now /ployd-test-ship again');
+  assert.ok(followUp.startsWith('Now /ployd-test-ship again') && followUp.includes('Run scripts/ship.sh.'),
+    'a follow-up naming a skill gets it too');
+  assert.strictEqual(framing.frameFollowUp(task, 'just continue'), 'just continue', 'a plain follow-up is untouched');
+  const plain = framing.framePrompt({ ...task, prompt: 'Edit /tmp/x and /nope-not-a-skill' });
+  assert.ok(!plain.includes('# Skills'), 'a token that names no skill adds nothing');
+});
+
+test('index: GET /api/repos/:id/skills lists a checkout\'s skills and refuses a foreign path', async () => {
+  const store = require('../server/store');
+  const index = require('../server/index');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-skills-route-'));
+  writeSkill(path.join(dir, '.agents/skills'), 'ployd-route-skill', 'name: ployd-route-skill\ndescription: Route test', 'body');
+  const repo = { id: store.id(), path: dir, name: 'skills/repo', branch: null, addedAt: store.now() };
+  store.db.repos.push(repo);
+  const { server, port } = await index.start(0);
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const res = await fetch(`${base}/api/repos/${repo.id}/skills`);
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    const mine = body.skills.find((s: { name: string }) => s.name === 'ployd-route-skill');
+    assert.deepStrictEqual(mine, { name: 'ployd-route-skill', description: 'Route test', source: 'project', root: '.agents/skills' },
+      'listed with its source, and no absolute path');
+    const foreign = await fetch(`${base}/api/repos/${repo.id}/skills?path=${encodeURIComponent(os.tmpdir())}`);
+    assert.strictEqual(foreign.status, 404, 'a path that is not a checkout of the repo is refused');
+    assert.strictEqual((await fetch(`${base}/api/repos/nope/skills`)).status, 404);
+  } finally {
+    store.db.repos.splice(store.db.repos.indexOf(repo), 1);
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});

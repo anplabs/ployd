@@ -19,6 +19,7 @@
 import { api, esc, relativeTime, toast } from '../core/api.js';
 import { $, COLUMNS, COLUMN_OF_STATUS, MOD, isLive, state } from '../core/state.js';
 import { renderBoard } from './board.js';
+import { attachSkillMenu } from './skills.js';
 import { openDrawer } from './drawer.js';
 import { repoSettingsFor, wsConfigured, wsTaskDefaults } from './repo-settings.js';
 import { loadLastUsed, openTaskModalWith, saveLastUsed } from './task-modal.js';
@@ -229,6 +230,7 @@ export function init() {
   $('#home-prompt').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitHome(true); }
   });
+  attachSkillMenu($('#home-prompt'), () => ({ repoId: $('#home-repo').value }));
   $('#home-repo').addEventListener('change', () => applyHomeDefaults($('#home-repo').value));
   $('#home-agent').addEventListener('change', syncHomeModels);
   $('#home-run').addEventListener('click', () => submitHome(true));
