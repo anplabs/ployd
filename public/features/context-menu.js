@@ -419,8 +419,10 @@ export function init() {
   document.addEventListener('click', (e) => {
     if (!$('#context-menu').classList.contains('hidden') && !e.target.closest('#context-menu')) closeContextMenu();
   });
+  // A handler that opened a menu (a card, a list row, a sidebar row, a tab)
+  // has already called preventDefault() by the time this bubbles up here.
   document.addEventListener('contextmenu', (e) => {
-    if (!e.target.closest('.card')) closeContextMenu();
+    if (!e.defaultPrevented && !e.target.closest('.card')) closeContextMenu();
   });
 }
 
