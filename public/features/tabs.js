@@ -5,6 +5,7 @@ import { groomingsForRepo, orchestrationsForRepo, tasksForRepo } from './filters
 import { STATUS_LABEL, allSessions, endSession, focusSession, newSession, openNewSessionMenu, restoreSessionTab, sessionIcon, visibleSession } from './terminal.js';
 import { currentLayout } from './theme.js';
 import { enterWorkspace, exitWorkspace, githubAvatarUrl } from './workspaces.js';
+import { showContextMenu } from './context-menu.js';
 
 
 // ---------- work-area tabs (sidebar layout only) ----------
@@ -180,6 +181,56 @@ function closeTab(key) {
   else renderTabStrip();
 }
 
+// Close Others / Close All from the tab's right-click menu. Board tabs are
+// only a view; session tabs end their shells, so when the batch would end a
+// live one it asks first — a single × doesn't, but one stray click on "Close
+// All" shouldn't take down every agent you had open. `land` is where you end up
+// when the tab in front is among the closed ones.
+function closeTabs(keys, land) {
+  const closing = keys.map(findTab).filter((t) => t && t.kind !== 'super');
+  if (!closing.length) return;
+  const live = closing
+    .filter((t) => t.kind === 'session')
+    .map((t) => allSessions().find((s) => s.id === t.id))
+    .filter((s) => s && s.status !== 'exited');
+  if (live.length && !confirm(live.length === 1
+    ? `End the terminal session “${live[0].label}”?`
+    : `End ${live.length} terminal sessions?\n\n${live.map((s) => `• ${s.label}`).join('\n')}`)) return;
+  const gone = new Set(closing.map(tabKey));
+  const wasActive = activeTabKey();
+  // Drop them from the strip first, so each endSession() below finds nothing
+  // left to prune and doesn't go hunting for a neighbour of its own.
+  state.tabs = state.tabs.filter((t) => !gone.has(tabKey(t)));
+  saveTabs();
+  if (gone.has(wasActive)) activateTab(land);
+  else renderTabStrip();
+  for (const t of closing) if (t.kind === 'session') endSession(t.id);
+}
+
+// The right-click menu on a tab: Close, Close Others, Close All. Home can't be
+// closed, so on it only Close All is offered (everything but Home).
+function openTabMenu(key, x, y) {
+  const tab = findTab(key);
+  if (!tab) return;
+  const closable = state.tabs.filter((t) => t.kind !== 'super').map(tabKey);
+  const others = closable.filter((k) => k !== key);
+  const actions = [];
+  if (tab.kind !== 'super') {
+    actions.push({
+      id: 'close', icon: 'x',
+      label: tab.kind === 'session' ? 'Close (End Session)' : 'Close',
+      run: () => closeTab(key),
+    });
+  }
+  if (tab.kind !== 'super' && others.length) {
+    actions.push({ id: 'close-others', icon: 'circle-x', label: 'Close Others', run: () => closeTabs(others, key) });
+  }
+  if (closable.length) {
+    actions.push({ id: 'close-all', icon: 'layers', label: 'Close All', run: () => closeTabs(closable, 'super') });
+  }
+  if (actions.length) showContextMenu(actions, x, y);
+}
+
 // ⌘W. In the classic layout there is no strip, so the only closable thing on
 // screen is the session in the docked panel — closing anything on the board
 // there would be invisible.
@@ -332,6 +383,12 @@ function onStripKeydown(e) {
   else if (e.key === 'End') move(tabs.length - 1);
   else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTab(tab.dataset.tab); }
   else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeTab(tab.dataset.tab); }
+  else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    // The keyboard route to the right-click menu, anchored under the tab.
+    e.preventDefault();
+    const r = tab.getBoundingClientRect();
+    openTabMenu(tab.dataset.tab, r.left, r.bottom);
+  }
 }
 
 // Load-time wiring. Called from app.js in the original source order.
@@ -353,6 +410,14 @@ export function init() {
     if (!tab) return;
     e.preventDefault();
     closeTab(tab.dataset.tab);
+  });
+
+  // Right-click: Close / Close Others / Close All.
+  $('#tabstrip-list').addEventListener('contextmenu', (e) => {
+    const tab = e.target.closest('[data-tab]');
+    if (!tab) return;
+    e.preventDefault();
+    openTabMenu(tab.dataset.tab, e.clientX, e.clientY);
   });
 
   $('#tabstrip-list').addEventListener('keydown', onStripKeydown);
@@ -382,7 +447,7 @@ export function init() {
 
 
 export {
-  activePane, activateTab, activeTabKey, applyPanes, closeActiveTab, closeTab, cycleTab,
+  activePane, activateTab, activeTabKey, applyPanes, closeActiveTab, closeTab, closeTabs, cycleTab,
   duplicateTab, noteRepoTab, noteSessionTab, noteSuperTab, pruneTabs, renderTabStrip,
   restoreActiveTab, showTerminalPane, tabHotkey, tabsOn,
 };
