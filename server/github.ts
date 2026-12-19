@@ -203,6 +203,34 @@ async function prForTask(task: Partial<Task>): Promise<{ pr: PrInfo | null; reas
   return { pr };
 }
 
+// The open PR whose head is `branch`, with the branch it merges into. The New
+// Worktree dialog asks this when an existing branch is picked, so "Pull request
+// into" can follow the PR that is already there. Non-throwing; null when there
+// is no open PR or gh can't answer.
+export interface OpenPrBase { number: number; url: string; title: string; base: string }
+
+function parseOpenPrBase(stdout: string): OpenPrBase | null {
+  let arr: unknown;
+  try { arr = JSON.parse(stdout); } catch { return null; }
+  if (!Array.isArray(arr) || !arr.length) return null;
+  const pr = arr[0];
+  if (!pr || typeof pr.number !== 'number' || typeof pr.baseRefName !== 'string' || !pr.baseRefName) return null;
+  return {
+    number: pr.number,
+    url: typeof pr.url === 'string' ? pr.url : '',
+    title: typeof pr.title === 'string' ? pr.title : '',
+    base: pr.baseRefName,
+  };
+}
+
+async function openPrForBranch(cwd: string, branch: string): Promise<OpenPrBase | null> {
+  const res = await gh(cwd, [
+    'pr', 'list', '--head', branch, '--state', 'open',
+    '--json', 'number,url,title,baseRefName', '--limit', '1',
+  ]);
+  return res.err ? null : parseOpenPrBase(res.stdout);
+}
+
 // Summarize a `statusCheckRollup` array into 'passing' | 'pending' | 'failing'.
 // The rollup mixes two GitHub shapes: check runs ({ status, conclusion }) and the
 // older commit statuses ({ state }). A repo with no CI at all yields an empty
@@ -283,6 +311,8 @@ async function prCheckForTask(task: Partial<Task>): Promise<PrCheck> {
 
 export {
   prForTask,
+  openPrForBranch,
+  parseOpenPrBase,
   mergePrForTask,
   createPr,
   prCheckForTask,
