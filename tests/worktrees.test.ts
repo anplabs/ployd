@@ -221,3 +221,32 @@ test.after(() => {
   store.flush?.();
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
+
+test('worktrees: a checkout deleted outside Ployd is marked missing and blocks work in it', async () => {
+  const wt = await worktrees.create(repo, { branch: 'feat/gone' });
+  const shared = tasks.createTask({ repoId: repo.id, prompt: 'shared', worktreeId: wt.id, useWorktree: false });
+  const stacked = tasks.createTask({ repoId: repo.id, prompt: 'stacked', worktreeId: wt.id, useWorktree: true });
+  assert.strictEqual(worktrees.refreshMissing(), false, 'a present checkout is not flagged');
+  assert.strictEqual(wt.missing, undefined);
+
+  // Deleted by hand, the way a user or another tool would.
+  fs.rmSync(wt.path, { recursive: true, force: true });
+  assert.strictEqual(worktrees.refreshMissing(), true, 'the sweep notices the deleted checkout');
+  assert.strictEqual(wt.missing, true);
+
+  assert.throws(() => tasks.createTask({ repoId: repo.id, prompt: 'x', worktreeId: wt.id }),
+    (e: { code: number }) => e.code === 409, 'no new card goes into a missing worktree');
+  assert.strictEqual(worktrees.resolveInput(repo.id, wt.id, wt.id), wt, 'a card already there can keep it (edits still work)');
+  assert.match(worktrees.busyReason(shared, never) || '', /no longer exists/, 'a shared card cannot run');
+  assert.match(worktrees.busyReason(stacked, never) || '', /no longer exists/, 'a stacked card cannot be cut from it');
+  await assert.rejects(worktrees.prepareCheckout(shared, 'shared'), (e: { code: number }) => e.code === 409);
+  await assert.rejects(worktrees.sync(wt), (e: { code: number }) => e.code === 409);
+  await assert.rejects(worktrees.openPr(wt), (e: { code: number }) => e.code === 409);
+  await assert.rejects(worktrees.create(repo, { branch: 'feat/gone' }), /Remove it from Ployd first/);
+
+  // Removing it still works with the checkout gone; the cards stay, unlinked.
+  await worktrees.remove(repo, wt, { isLive: never });
+  assert.ok(!worktrees.list(repo).some((w: { id: string }) => w.id === wt.id));
+  assert.strictEqual(shared.worktreeId, null);
+  assert.strictEqual(stacked.worktreeId, null);
+});

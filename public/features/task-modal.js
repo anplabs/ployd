@@ -247,7 +247,9 @@ function syncAutoPersona() {
 // it (the Worktree chip off: "shared") or stacks its own branch on top of it
 // (the chip on), cut from the worktree branch unless another base is picked.
 function refreshCheckoutSelect(repoId, selected) {
-  const list = repoWorktrees(repoId);
+  // A worktree whose checkout is gone takes no new cards; a card already in
+  // one keeps it listed so its edit form still shows where it is.
+  const list = repoWorktrees(repoId).filter((w) => !w.missing || w.id === selected);
   $('#task-checkout-field').classList.toggle('hidden', !list.length);
   const want = list.some((w) => w.id === selected) ? selected : '';
   $('#task-checkout').innerHTML = '<option value="">Repo root</option>' + list.map((w) =>

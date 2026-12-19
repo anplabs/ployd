@@ -591,6 +591,8 @@ app.get('/api/health', async (req: Request, res: Response) => {
 // ---------- state / events ----------
 
 app.get('/api/state', (req: Request, res: Response) => {
+  // A checkout deleted since the last sweep shows as missing on the first paint.
+  worktrees.refreshMissing();
   res.json({
     repos: db.repos,
     // Annotate each task with any live permission prompts so a board that loads
@@ -941,6 +943,7 @@ app.post('/api/repos/:id/branches', async (req: Request, res: Response) => {
 app.get('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
   const repo = db.repos.find((r) => r.id === req.params.id);
   if (!repo) return err(res, 404, 'Repo not found');
+  worktrees.refreshMissing();
   const entries = await git.listWorktrees(repo.path);
   const list: WorktreeInfo[] = entries.map((e) => {
     // A shared card points at its workspace's checkout without owning it, so it
@@ -1140,7 +1143,8 @@ app.post('/api/repos/:id/worktrees/:wid/pr', async (req: Request, res: Response)
 app.post('/api/repos/:id/worktrees/:wid/pr/merge', async (req: Request, res: Response) => {
   const found = workspaceFor(req, res);
   if (!found) return;
-  const result = await worktrees.mergePr(found.wt);
+  let result;
+  try { result = await worktrees.mergePr(found.wt); } catch (e) { return errFrom(res, e); }
   if (!result.ok) return err(res, 502, result.message || 'Could not merge the pull request');
   res.json({ ok: true, alreadyMerged: !!result.alreadyMerged });
 });
@@ -2049,7 +2053,7 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
     const checkoutFixed = !!task.worktreePath && !worktrees.sharesWorktree(task);
     if (!checkoutFixed) {
       let wt;
-      try { wt = worktrees.resolveInput(task.repoId, req.body.worktreeId); } catch (e) { return errFrom(res, e, 400); }
+      try { wt = worktrees.resolveInput(task.repoId, req.body.worktreeId, task.worktreeId); } catch (e) { return errFrom(res, e, 400); }
       if (worktrees.sharesWorktree(task)) task.worktreePath = null;
       task.worktreeId = wt ? wt.id : null;
     }
@@ -2507,6 +2511,9 @@ async function start(port: string | number = process.env.PORT || 7777): Promise<
       // Session notices: a task created from a terminal session reports back to
       // it when it lands (see server/sessionNotify.ts).
       sessionNotify.start();
+      // Notices a worktree workspace whose checkout was deleted outside Ployd,
+      // so the board marks it and nothing is started in it (server/worktrees.ts).
+      worktrees.startMissingSweep();
       resolve({ server, port: listenPort, url });
       backfillRepoNames();
     });

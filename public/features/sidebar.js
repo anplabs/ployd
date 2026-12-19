@@ -384,17 +384,18 @@ function worktreesHtml(repoId) {
     const shownRoots = expandedGroups.has(key) ? roots : roots.slice(0, SIDEBAR_MAX_ROWS);
     return `
         <div class="sb-wt">
-          <div class="sb-wt-row${onRepo && state.view.worktreeId === w.id ? ' active' : ''}">
+          <div class="sb-wt-row${onRepo && state.view.worktreeId === w.id ? ' active' : ''}${w.missing ? ' missing' : ''}">
             <button class="sb-wt-twisty" data-worktree-fold="${esc(w.id)}" aria-expanded="${open}"
                     ${hasBody ? '' : 'disabled'} aria-label="${open ? 'Fold' : 'Unfold'} ${esc(w.name)}">${hasBody ? icon(open ? 'chevron-down' : 'chevron-right') : ''}</button>
             <button class="sb-session sb-worktree" data-worktree="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
-                    title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}`)}">
-              <span class="sb-worktree-icon">${icon('git-fork')}</span>
+                    title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}${w.missing ? '\nThe checkout no longer exists. Open it to remove it from Ployd.' : ''}`)}">
+              <span class="sb-worktree-icon">${icon(w.missing ? 'triangle-alert' : 'git-fork')}</span>
               <span class="sb-session-label">${esc(w.name)}</span>
-              ${live ? `<span class="sb-pill working">${live}</span>` : `<span class="sb-session-note">${!open && cards.length ? cards.length : ''}</span>`}
+              ${w.missing ? '<span class="sb-session-note">missing</span>'
+    : live ? `<span class="sb-pill working">${live}</span>` : `<span class="sb-session-note">${!open && cards.length ? cards.length : ''}</span>`}
             </button>
-            <button class="sb-project-add" data-worktree-task="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
-                    title="New task in ${esc(w.name)}" aria-label="New task in ${esc(w.name)}">${icon('plus')}</button>
+            ${w.missing ? '' : `<button class="sb-project-add" data-worktree-task="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
+                    title="New task in ${esc(w.name)}" aria-label="New task in ${esc(w.name)}">${icon('plus')}</button>`}
           </div>
           ${open && hasBody ? `
           <div class="sb-wt-body">
