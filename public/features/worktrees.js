@@ -18,7 +18,7 @@ import { api, esc, toast } from '../core/api.js';
 import { $, icon, isLive, repoWorktrees, scopedWorktree, state, worktreeById } from '../core/state.js';
 import { anchorMenu, menuArrowNav } from './desktop.js';
 import { openTaskModalWith } from './task-modal.js';
-import { aheadBehindHtml, enterWorkspace, refreshRepoWorktreesCard } from './workspaces.js';
+import { aheadBehindHtml, enterWorkspace, refreshRepoWorktreesCard, trackWorktreeRemoval } from './workspaces.js';
 
 
 // ---------- the stack ----------
@@ -98,6 +98,10 @@ function renderWorktreeBar() {
   const pr = found && found !== 'loading' ? found.pr : null;
   const stack = stackedCards(wt);
   const busy = [...state.tasks.values()].some((t) => t.worktreeId === wt.id && isLive(t));
+  // While it is being removed every action is off: they all act on a checkout
+  // that is about to disappear, and the trash button turns into the spinner.
+  const removing = state.removingWorktrees.has(wt.path);
+  bar.classList.toggle('removing', removing);
   bar.innerHTML = `
     <span class="worktree-bar-name" title="${esc(wt.path)}">${icon('git-fork')}<strong>${esc(wt.name)}</strong></span>
     <span class="worktree-bar-branches">
@@ -113,7 +117,10 @@ function renderWorktreeBar() {
     ${pr && pr.state === 'open'
     ? `<button class="btn ghost btn-collapsible" data-wt-action="merge-pr" title="Merge #${pr.number} into ${esc(wt.baseBranch || 'its base')}">${icon('git-merge')}<span class="btn-label">Merge PR</span></button>`
     : `<button class="btn ghost btn-collapsible" data-wt-action="open-pr" title="Push ${esc(wt.branch)} and open its pull request${wt.baseBranch ? ` into ${esc(wt.baseBranch)}` : ''}">${icon('git-pull-request')}<span class="btn-label">Open PR</span></button>`}
-    <button class="btn ghost icon danger" data-wt-action="remove" ${busy ? 'disabled' : ''} title="${busy ? 'Stop its running cards first' : 'Remove this worktree (the branch stays)'}" aria-label="Remove this worktree">${icon('trash')}</button>`;
+    ${removing
+    ? `<button class="btn ghost danger" disabled aria-busy="true"><span class="spinner"></span>${wt.adopted ? 'Forgetting…' : 'Removing…'}</button>`
+    : `<button class="btn ghost icon danger" data-wt-action="remove" ${busy ? 'disabled' : ''} title="${busy ? 'Stop its running cards first' : 'Remove this worktree (the branch stays)'}" aria-label="Remove this worktree">${icon('trash')}</button>`}`;
+  if (removing) for (const b of bar.querySelectorAll('[data-wt-action]')) b.disabled = true;
 }
 
 // ---------- the switcher menu ----------
@@ -318,12 +325,15 @@ async function runAction(action, btn) {
       ? `Stop using "${wt.name}" in Ployd?\n${wt.path}\n\nPloyd did not create this checkout, so it stays on disk as it is. Its cards stay on the board.`
       : `Remove the worktree "${wt.name}"?\n${wt.path}\n\nThe branch ${wt.branch} stays. Its cards stay on the board.`;
     if (!confirm(ask)) return;
+    if (state.removingWorktrees.has(wt.path)) return;
+    const removeOnce = (body) => trackWorktreeRemoval(wt.path,
+      wt.adopted ? `Forgetting ${wt.name}…` : `Removing the worktree ${wt.name}…`, () => api('DELETE', base, body));
     try {
-      await api('DELETE', base);
+      await removeOnce();
     } catch (e) {
       if (e.status !== 409 || !/uncommitted/i.test(e.message)) { toast(e.message); return; }
       if (!confirm(`"${wt.name}" has uncommitted changes.\n\nRemove it anyway? This discards those changes.`)) return;
-      try { await api('DELETE', base, { force: true }); } catch (e2) { toast(e2.message); return; }
+      try { await removeOnce({ force: true }); } catch (e2) { toast(e2.message); return; }
     }
     state.worktreePrByWt.delete(wt.id);
     refreshRepoWorktreesCard(repoId, true);

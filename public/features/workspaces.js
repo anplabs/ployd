@@ -1,5 +1,5 @@
 /* Ployd — workspaces. No build step: native ES module. */
-import { api, esc, toast } from '../core/api.js';
+import { api, esc, progressToast, toast } from '../core/api.js';
 import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById } from '../core/state.js';
 import { renderAutonomous } from './autonomous.js';
 import { renderBoard } from './board.js';
@@ -150,6 +150,28 @@ async function refreshRepoWorktreesCard(repoId, force) {
   if (state.view.mode === 'super') renderSuperView();
   else if (state.view.repoId === repoId) renderWorktreeBar();
   if (!$('#modal-workspace').classList.contains('hidden') && state.view.repoId === repoId) renderWorkspaceWorktreeList(repoId);
+}
+
+// Removing a worktree is `git worktree remove` plus deleting the checkout from
+// disk, which can take a while on a big one. Mark the path as in flight so every
+// Remove button for it (the worktree bar, Workspace details) draws a spinner,
+// and keep a toast up until the call settles — the drawer and the right-click
+// menu have no button left to spin.
+async function trackWorktreeRemoval(path, msg, fn) {
+  const redraw = () => {
+    renderWorktreeBar();
+    if (!$('#modal-workspace').classList.contains('hidden') && state.view.repoId) renderWorkspaceWorktreeList(state.view.repoId);
+  };
+  state.removingWorktrees.add(path);
+  redraw();
+  const done = progressToast(msg);
+  try {
+    return await fn();
+  } finally {
+    done();
+    state.removingWorktrees.delete(path);
+    redraw();
+  }
 }
 
 // A dependency-free "graph": a stacked bar whose segments are proportional
@@ -334,7 +356,7 @@ function renderWorkspaceWorktreeList(repoId) {
   el.innerHTML = list.map((w) => {
     const live = w.taskId && w.taskStatus === 'running';
     return `
-      <div class="worktree-row">
+      <div class="worktree-row${state.removingWorktrees.has(w.path) ? ' removing' : ''}">
         <span class="worktree-dot ${w.dirty ? 'dirty' : 'clean'}" title="${w.dirty ? 'Uncommitted changes' : 'Clean'}"></span>
         <span class="worktree-branch">${esc(w.branch || '(detached)')}</span>
         ${aheadBehindHtml(w.ahead, w.behind)}
@@ -344,7 +366,9 @@ function renderWorkspaceWorktreeList(repoId) {
         <button class="btn ghost icon" data-term-wt="${esc(w.path)}" title="Open a terminal here" aria-label="Open a terminal here">${icon('terminal')}</button>
         <button class="btn ghost icon" data-reveal-wt="${esc(w.path)}" title="Reveal in ${esc(state.desktop.fileManager || 'file manager')}" aria-label="Reveal this worktree in your file manager">${icon('folder-open')}</button>
         <button class="btn ghost icon" data-ide-wt="${esc(w.path)}" title="${esc(defaultEditor() ? `Open in ${defaultEditor().label}` : 'Open in IDE')}" aria-label="Open this worktree in your IDE" aria-haspopup="menu">${icon('code')}</button>
-        ${live ? '' : `<button class="btn ghost danger" data-rm-wt="${esc(w.path)}" title="${w.dirty ? 'Has uncommitted changes' : 'Remove this worktree'}">Remove</button>`}
+        ${live ? '' : state.removingWorktrees.has(w.path)
+    ? '<button class="btn ghost danger" disabled aria-busy="true"><span class="spinner"></span>Removing…</button>'
+    : `<button class="btn ghost danger" data-rm-wt="${esc(w.path)}" title="${w.dirty ? 'Has uncommitted changes' : 'Remove this worktree'}">Remove</button>`}
       </div>`;
   }).join('');
 }
@@ -362,4 +386,4 @@ function openWorkspacePopover() {
   refreshRepoWorktreesCard(repo.id, true);
 }
 
-export { aheadBehindHtml, currentWorkspaceRepoId, enterWorkspace, exitWorkspace, githubAvatarUrl, loadView, makeSortable, openWorkspacePopover, refreshRepoBranchCard, refreshRepoWorktreesCard, renderSuperView, renderView, reorderRepos };
+export { aheadBehindHtml, currentWorkspaceRepoId, enterWorkspace, exitWorkspace, githubAvatarUrl, loadView, makeSortable, openWorkspacePopover, refreshRepoBranchCard, refreshRepoWorktreesCard, renderSuperView, renderView, reorderRepos, trackWorktreeRemoval };

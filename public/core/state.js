@@ -38,6 +38,7 @@ const state = {
   repoAheadBehindByRepo: new Map(), // repoId -> { ahead, behind } | null for the repo's current branch vs its upstream
   worktreesByRepo: new Map(), // repoId -> 'loading' | [ WorktreeInfo ] from /api/repos/:id/worktrees
   worktreePrByWt: new Map(), // worktree workspace id -> 'loading' | { pr, reason } from /api/repos/:id/worktrees/:wid/pr
+  removingWorktrees: new Set(), // checkout paths with a removal in flight — their Remove buttons show a spinner
   permissions: new Map(), // taskId -> [ pending tool-approval requests ]
   autoApprove: new Set(), // taskIds whose live run is in auto-approve ("AUTO MODE")
   autonomous: null, // live autonomous-session snapshot (from /api/state + `autonomous` SSE)

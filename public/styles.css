@@ -888,6 +888,7 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .worktree-task-link { cursor: pointer; }
 /* The same three checkout actions, one worktree per row. They stay icon-only —
    the row is a dense list — but not so small they're hard to hit. */
+.worktree-row.removing > :not(.btn) { opacity: .5; }
 .worktree-row .btn { flex: none; padding: 5px 9px; font-size: 11px; min-height: 26px; }
 
 /* ── project sidebar ("sidebar" layout) ──
@@ -2597,6 +2598,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
   box-shadow: var(--shadow-pop); animation: toast-in .24s var(--ease);
 }
 .toast.info { border-color: var(--accent); }
+.toast.progress { display: flex; align-items: center; gap: 10px; }
+.btn .spinner { width: 12px; height: 12px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 .update-banner { display: flex; align-items: center; gap: 10px; }

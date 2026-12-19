@@ -28,6 +28,19 @@ function toast(msg, type = 'error') {
   setTimeout(() => el.remove(), 5000);
 }
 
+// A toast with a spinner that stays up until the work it announces settles —
+// for slow server-side operations (removing a worktree) where nothing else on
+// screen would say anything is happening. Returns the function that dismisses it.
+function progressToast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast info progress';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<span class="spinner"></span><span></span>';
+  el.lastChild.textContent = msg;
+  $('#toasts').appendChild(el);
+  return () => el.remove();
+}
+
 // Persistent "update ready" banner (Electron only) — unlike toast() above it
 // does not auto-dismiss; it stays until the user relaunches.
 function showUpdateBanner(version) {
@@ -299,4 +312,4 @@ function relativeTime(iso) {
   return `${Math.round(months / 12)}y ago`;
 }
 
-export { agentBadge, api, elapsedSince, esc, fmtDuration, fmtTokens, hasPermissionBridge, lookup, mdInline, mdToHtml, modelClass, relativeTime, showUpdateBanner, showUpdateDownloading, showUpdateInstallFailed, toast, tokensOnly, totalTokens };
+export { agentBadge, api, elapsedSince, esc, fmtDuration, fmtTokens, hasPermissionBridge, lookup, mdInline, mdToHtml, modelClass, progressToast, relativeTime, showUpdateBanner, showUpdateDownloading, showUpdateInstallFailed, toast, tokensOnly, totalTokens };
