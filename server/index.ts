@@ -1416,18 +1416,62 @@ app.delete('/api/terminal/:tid', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+// Unregisters a repo. Without `?force=1` it refuses while the repo still has
+// cards on the board (409, with `counts` so the board can say what would go).
+// With it, every task, grooming and orchestration of the repo — archived ones
+// included — is deleted along with its session log and attachments. Files on
+// disk (the repo itself, its worktrees) are never touched. Live work still
+// blocks it: stopping a run is the card's job, and a half-dead run would write
+// to a task that no longer exists.
 app.delete('/api/repos/:id', (req: Request, res: Response) => {
-  const idx = db.repos.findIndex((r) => r.id === req.params.id);
+  const repoId = req.params.id;
+  const idx = db.repos.findIndex((r) => r.id === repoId);
   if (idx === -1) return err(res, 404, 'Repo not found');
-  const active = db.tasks.some((t) => t.repoId === req.params.id && !t.archived) ||
-    db.groomings.some((g) => g.repoId === req.params.id && !g.archived) ||
-    db.orchestrations.some((o) => o.repoId === req.params.id && !o.archived);
-  if (active) return err(res, 409, 'Repo has non-archived tasks, groomings or orchestrations; archive them first');
+  const tasks = db.tasks.filter((t) => t.repoId === repoId);
+  const groomings = db.groomings.filter((g) => g.repoId === repoId);
+  const orchestrations = db.orchestrations.filter((o) => o.repoId === repoId);
+  const force = req.query.force === '1' || req.query.force === 'true';
+  if (!force) {
+    const counts = {
+      tasks: tasks.filter((t) => !t.archived).length,
+      groomings: groomings.filter((g) => !g.archived).length,
+      orchestrations: orchestrations.filter((o) => !o.archived).length,
+    };
+    if (counts.tasks || counts.groomings || counts.orchestrations) {
+      return res.status(409).json({
+        error: 'Repo has tasks, groomings or orchestrations; confirm to remove them with the repo',
+        counts,
+      });
+    }
+  }
+  const live = [...tasks, ...groomings, ...orchestrations].some((x) => runner.isRunning(x.id));
+  if (live) return err(res, 409, 'Stop the running work in this repo before removing it');
+  if (autonomous.status().repoId === repoId) return err(res, 409, 'Stop Autonomous Mode for this repo before removing it');
+
+  for (const t of tasks) {
+    removeLog(t.id);
+    attachments.removeDir(t.id);
+    permissions.forgetTask(t.id);
+  }
+  for (const g of groomings) removeLog(g.id);
+  for (const o of orchestrations) {
+    removeLog(o.id);
+    orchestratorEngine.forget(o.id);
+  }
+  const dropRepo = <T extends { repoId: string }>(list: T[]): void => {
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].repoId === repoId) list.splice(i, 1);
+  };
+  dropRepo(db.tasks);
+  dropRepo(db.groomings);
+  dropRepo(db.orchestrations);
   db.repos.splice(idx, 1);
-  memory.removeMemory(req.params.id);
+  memory.removeMemory(repoId);
   save();
+  for (const t of tasks) broadcast({ type: 'task-removed', taskId: t.id });
+  for (const g of groomings) broadcast({ type: 'grooming-removed', groomingId: g.id });
+  for (const o of orchestrations) broadcast({ type: 'orchestration-removed', orchestrationId: o.id });
   broadcast({ type: 'repos', repos: db.repos });
-  res.json({ ok: true });
+  res.json({ ok: true, removed: { tasks: tasks.length, groomings: groomings.length, orchestrations: orchestrations.length } });
 });
 
 // ---------- ask ployd (free-form Q&A about a repo) ----------
