@@ -38,6 +38,7 @@ const state = {
   repoAheadBehindByRepo: new Map(), // repoId -> { ahead, behind } | null for the repo's current branch vs its upstream
   worktreesByRepo: new Map(), // repoId -> 'loading' | [ WorktreeInfo ] from /api/repos/:id/worktrees
   worktreePrByWt: new Map(), // worktree workspace id -> 'loading' | { pr, reason } from /api/repos/:id/worktrees/:wid/pr
+  removingWorktrees: new Set(), // checkout paths with a removal in flight — their Remove buttons show a spinner
   permissions: new Map(), // taskId -> [ pending tool-approval requests ]
   autoApprove: new Set(), // taskIds whose live run is in auto-approve ("AUTO MODE")
   autonomous: null, // live autonomous-session snapshot (from /api/state + `autonomous` SSE)
@@ -99,7 +100,7 @@ const isElectron = !!(window.ployd && window.ployd.isElectron);
 const COLUMNS = [
   { key: 'backlog', label: 'Backlog', dot: '#94897a' },
   { key: 'ready', label: 'Ready', dot: '#5b8cbe' },
-  { key: 'running', label: 'Running', dot: '#d97757' },
+  { key: 'running', label: 'Running', dot: 'var(--accent)' },
   { key: 'code_review', label: 'Code Review', dot: '#3f9d97' },
   { key: 'validation', label: 'Validation', dot: '#8a78d6' },
   { key: 'done', label: 'Done', dot: '#5aa873' },

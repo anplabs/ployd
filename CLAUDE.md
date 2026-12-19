@@ -63,6 +63,7 @@ static with **no build step** (see Conventions).
 | `server/sentinels.ts` | Tolerant extraction of the sentinel-delimited JSON `groomer.ts`, `orchestrator.ts` and `reviewer.ts` end a turn with. |
 | `server/types.ts` | Shared interfaces (`Task`, `Repo`, `Db`, `Decision`, …). Typing only. |
 | `server/paths.ts` | Resolves the app root (`public/`, `assets/`, `build/`) from source or `dist/`. |
+| `docs/BRAND.md` | Brand direction (lime `#91EF5B` on `#101119`, the converging-paths symbol, the drawn lowercase wordmark) and which vector master each raster comes from. `build/make-icons.sh` regenerates every PNG/ICNS and `docs/hero.png`. |
 | `electron/main.ts` | macOS tray/menu-bar app shell; boots the server on a local port. |
 | `electron/preload.ts` | Minimal, safe `contextBridge` (folder picker, base URL). |
 | `electron/legacy.ts` | One-time migration from the app's old name, Sr. Popo (`com.pauloperego.srpopo`): adopts its userData folder and worktrees on first launch, then trashes the old app and its caches. |
@@ -585,12 +586,13 @@ change one).
 
 - **Theme** — `ployd.theme`: System / Light / Dark, read by an inline `<head>`
   script so the first paint already matches.
-- **Color theme** — `ployd.palette`: Paper (the default, no attribute) /
-  Graphite / Nord / Solarized / Rosé Pine, set as `data-palette` on `<html>`.
+- **Color theme** — `ployd.palette`: Ployd (the brand look and the default, no
+  attribute — see `docs/BRAND.md`) / Paper (the original warm look) / Graphite /
+  Nord / Solarized / Rosé Pine, set as `data-palette` on `<html>`.
   Orthogonal to the theme: each palette has a light and a dark block keyed off
   `data-scheme`, the *resolved* light/dark (the OS preference included) that
   `theme.js` and the `<head>` script keep current. A palette overrides only the
-  tokens it changes and falls through to Paper's for the rest; adding one is a
+  tokens it changes and falls through to the brand's for the rest; adding one is a
   CSS block pair, an `<option>`, and a `PALETTES` entry.
 - **Layout** — `ployd.layout`: `sidebar` (**the default**) is the integrated
   shell — a persistent project rail on the left, and a **tabbed work area** to

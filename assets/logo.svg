@@ -1,10 +1,10 @@
-<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ployd — a forked branch: one prompt, parallel runs">
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ployd — three agent runs converging into one orchestrator">
   <!--
-    Ployd app icon — master artwork.
-    The mark is the "y" of the wordmark drawn as a git graph: one stem (the
-    prompt you queue) forks into two branches (the agent runs working in
-    parallel), and each branch ends in a node (the result you review). The tip
-    nodes use the board's own accent (#d97757) so the icon and the UI match.
+    Ployd app icon — master artwork (macOS Dock, Windows app icon, GitHub avatar).
+    The mark: three agent execution paths (the nodes on the left) converge into
+    one orchestrator (the node on the right). Lime #91EF5B is execution and
+    activity; the plate is the brand background #101119, lifted a step so the
+    icon still reads on a dark Dock. See docs/BRAND.md.
 
     macOS icon grid: 1024x1024 canvas, 824x824 rounded "squircle" centered
     (100px margin all around), corner radius 185.4 (0.225 * 824). Transparent
@@ -13,39 +13,36 @@
   -->
   <defs>
     <linearGradient id="bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2E2925"/>
-      <stop offset="1" stop-color="#141210"/>
+      <stop offset="0" stop-color="#21232F"/>
+      <stop offset="1" stop-color="#14151E"/>
     </linearGradient>
-    <radialGradient id="glow" cx="512" cy="300" r="520" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#D97757" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="#D97757" stop-opacity="0"/>
+    <radialGradient id="glow" cx="640" cy="512" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#91EF5B" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#91EF5B" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="node" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F2A27C"/>
-      <stop offset="1" stop-color="#D97757"/>
-    </linearGradient>
     <clipPath id="plate">
       <rect x="100" y="100" width="824" height="824" rx="185.4" ry="185.4"/>
     </clipPath>
   </defs>
 
-  <!-- Back plane -->
   <g clip-path="url(#plate)">
     <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
     <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
   </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="184" ry="184" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="3"/>
 
-  <!-- The fork: stem + two branches, one continuous stroke weight -->
-  <g stroke="#F4E8DA" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M512 748 L512 560"/>
-    <path d="M512 560 C512 440 336 452 336 330"/>
-    <path d="M512 560 C512 440 688 452 688 330"/>
+  <!-- The mark (286x238 design box), centered on the plate -->
+  <g transform="translate(240 286) scale(1.9)">
+    <g stroke="#91EF5B" stroke-width="22" stroke-linejoin="round" fill="none">
+    <path d="M60 31 H108 C125 31 135 38 145 50 L175 88 C186 102 198 108 216 108"/>
+    <path d="M60 119 H216"/>
+    <path d="M60 207 H108 C125 207 135 200 145 188 L175 150 C186 136 198 130 216 130"/>
+    </g>
+    <g fill="#91EF5B">
+    <rect x="0" y="0" width="62" height="62" rx="15"/>
+    <rect x="0" y="88" width="62" height="62" rx="15"/>
+    <rect x="0" y="176" width="62" height="62" rx="15"/>
+    <rect x="214" y="82" width="72" height="74" rx="17"/>
+    </g>
   </g>
-
-  <!-- Origin node: the prompt the runs fork from -->
-  <circle cx="512" cy="748" r="50" fill="#F4E8DA"/>
-
-  <!-- Tip nodes: the results, in the board's accent -->
-  <circle cx="336" cy="300" r="78" fill="url(#node)"/>
-  <circle cx="688" cy="300" r="78" fill="url(#node)"/>
 </svg>

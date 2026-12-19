@@ -566,6 +566,18 @@ test('github: parsePrList normalizes a gh payload and handles the empty list', (
   assert.strictEqual(github.parsePrList(JSON.stringify([{ url: 'x' }])), null, 'a PR without a number is rejected');
 });
 
+test('github: parseOpenPrBase keeps the base branch of an open PR', () => {
+  const github = require('../server/github');
+  const payload = JSON.stringify([
+    { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Billing', baseRefName: 'develop' },
+  ]);
+  assert.deepStrictEqual(github.parseOpenPrBase(payload),
+    { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Billing', base: 'develop' });
+  assert.strictEqual(github.parseOpenPrBase('[]'), null, 'no open PR');
+  assert.strictEqual(github.parseOpenPrBase('nope'), null, 'unparsable');
+  assert.strictEqual(github.parseOpenPrBase(JSON.stringify([{ number: 7 }])), null, 'a PR without a base is rejected');
+});
+
 test('conflicts: module exports resolveConflicts/sweep and a follow-up prompt', () => {
   const conflicts = require('../server/conflicts');
   assert.strictEqual(typeof conflicts.resolveConflicts, 'function', 'resolveConflicts is exported');
@@ -2028,6 +2040,25 @@ test('index: PATCH /api/tasks/:id refuses the runner-owned code_review status bu
     assert.strictEqual((await fetch(`${base}/api/tasks/nope/code-review`, { method: 'POST' })).status, 404, 'unknown ids 404');
   } finally {
     store.db.tasks = store.db.tasks.filter((t: { repoId: string }) => t.repoId !== repo.id);
+    store.db.repos.splice(store.db.repos.indexOf(repo), 1);
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test('index: GET /api/repos/:id/branch-pr refuses names that could read as a gh flag', async () => {
+  const store = require('../server/store');
+  const index = require('../server/index');
+  const repo = { id: store.id(), path: '/tmp/branch-pr-repo', name: 'bp/repo', branch: null, addedAt: store.now() };
+  store.db.repos.push(repo);
+  const { server, port } = await index.start(0);
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const get = (q: string) => fetch(`${base}/api/repos/${repo.id}/branch-pr${q}`);
+    assert.strictEqual((await get('')).status, 400, 'a branch is required');
+    assert.strictEqual((await get('?branch=--repo%3Devil')).status, 400, 'a leading dash is refused');
+    assert.strictEqual((await get('?branch=a%0Ab')).status, 400, 'control characters are refused');
+    assert.strictEqual((await fetch(`${base}/api/repos/nope/branch-pr?branch=x`)).status, 404, 'unknown repo 404s');
+  } finally {
     store.db.repos.splice(store.db.repos.indexOf(repo), 1);
     await new Promise<void>((r) => server.close(() => r()));
   }
