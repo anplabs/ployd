@@ -17,11 +17,34 @@ function renderRepoList() {
         <span class="repo-name">${esc(r.name)}</span>
         <span class="repo-path">${esc(r.path)}</span>
         <button class="btn icon danger" title="Remove" aria-label="Remove repository">${icon('x')}</button>`;
-    li.querySelector('button').addEventListener('click', async () => {
-      try { await api('DELETE', `/api/repos/${r.id}`); } catch (e) { toast(e.message); }
-    });
+    li.querySelector('button').addEventListener('click', () => removeRepo(r));
     ul.appendChild(li);
   }
+}
+
+// How many cards of each kind a repo still has on the board.
+function repoWork(repoId) {
+  const count = (map) => [...map.values()].filter((x) => x.repoId === repoId && !x.archived).length;
+  return { tasks: count(state.tasks), groomings: count(state.groomings), orchestrations: count(state.orchestrations) };
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+// Removing a repo with work on the board takes that work with it, so ask once,
+// say exactly what goes, then remove it all in one request.
+async function removeRepo(r) {
+  const w = repoWork(r.id);
+  const parts = [];
+  if (w.tasks) parts.push(plural(w.tasks, 'task'));
+  if (w.groomings) parts.push(plural(w.groomings, 'grooming'));
+  if (w.orchestrations) parts.push(plural(w.orchestrations, 'orchestration'));
+  if (parts.length && !confirm(
+    `Remove "${r.name}" from Ployd?\n\n` +
+    `All work for this repository will be gone: ${parts.join(', ')}, archived cards and every session log. ` +
+    'This cannot be undone.\n\nThe folder on disk and its worktrees are not touched.')) return;
+  try { await api('DELETE', `/api/repos/${r.id}?force=1`); } catch (e) { toast(e.message); }
 }
 
 function openReposModal() {

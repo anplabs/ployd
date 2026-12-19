@@ -2064,6 +2064,47 @@ test('index: GET /api/repos/:id/branch-pr refuses names that could read as a gh 
   }
 });
 
+test('index: DELETE /api/repos/:id asks for force while work is on the board, then removes it all', async () => {
+  const store = require('../server/store');
+  const index = require('../server/index');
+  const repo = { id: store.id(), path: '/tmp/rm-repo', name: 'rm/repo', branch: null, addedAt: store.now() };
+  const other = { id: store.id(), path: '/tmp/rm-other', name: 'rm/other', branch: null, addedAt: store.now() };
+  store.db.repos.push(repo, other);
+  const live = { id: store.id(), repoId: repo.id, title: 'live', archived: false };
+  const archived = { id: store.id(), repoId: repo.id, title: 'old', archived: true };
+  const kept = { id: store.id(), repoId: other.id, title: 'kept', archived: false };
+  const grooming = { id: store.id(), repoId: repo.id, title: 'g', archived: false };
+  store.db.tasks.push(live, archived, kept);
+  store.db.groomings.push(grooming);
+  const { server, port } = await index.start(0);
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    let res = await fetch(`${base}/api/repos/${repo.id}`, { method: 'DELETE' });
+    assert.strictEqual(res.status, 409, 'work on the board needs a confirmed removal');
+    const body = await res.json();
+    assert.deepStrictEqual(body.counts, { tasks: 1, groomings: 1, orchestrations: 0 }, 'counts only cards on the board');
+    assert.ok(store.getRepo(repo.id), 'nothing removed without force');
+
+    res = await fetch(`${base}/api/repos/${repo.id}?force=1`, { method: 'DELETE' });
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((await res.json()).removed, { tasks: 2, groomings: 1, orchestrations: 0 }, 'archived cards go too');
+    assert.ok(!store.getRepo(repo.id), 'repo removed');
+    assert.ok(!store.db.tasks.some((t: { repoId: string }) => t.repoId === repo.id), 'its tasks removed');
+    assert.ok(!store.db.groomings.some((g: { repoId: string }) => g.repoId === repo.id), 'its groomings removed');
+    assert.ok(store.getTask(kept.id), 'another repo\'s task is kept');
+
+    assert.strictEqual((await fetch(`${base}/api/repos/${other.id}`, { method: 'DELETE' })).status, 409);
+    store.db.tasks.splice(store.db.tasks.indexOf(kept), 1);
+    assert.strictEqual((await fetch(`${base}/api/repos/${other.id}`, { method: 'DELETE' })).status, 200, 'an empty repo needs no force');
+    assert.strictEqual((await fetch(`${base}/api/repos/nope?force=1`, { method: 'DELETE' })).status, 404);
+  } finally {
+    for (const r of [repo, other]) { const i = store.db.repos.indexOf(r); if (i !== -1) store.db.repos.splice(i, 1); }
+    store.db.tasks = store.db.tasks.filter((t: { repoId: string }) => t.repoId !== repo.id && t.repoId !== other.id);
+    store.db.groomings = store.db.groomings.filter((g: { repoId: string }) => g.repoId !== repo.id);
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
 test('tasks: the Code Review stage is opt-in per task, off by default, and PATCH toggles it', async () => {
   const store = require('../server/store');
   const tasks = require('../server/tasks');
