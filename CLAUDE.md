@@ -70,7 +70,7 @@ static with **no build step** (see Conventions).
 | `public/app.js` | UI **entry only**: imports the feature modules, calls each one's `init()` in a fixed order, then `boot()`. Don't grow it — new behavior belongs in a feature module. |
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
-| `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash, Open terminal) and the ⌘K "Git: …" commands. |
+| `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash) and the ⌘K "Git: …" commands. |
 | `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
@@ -890,7 +890,7 @@ without a terminal. Its badge counts uncommitted files.
 - **Nothing destroys work.** Pull is `--ff-only`, push is never forced (the
   first push publishes with `--set-upstream`), commit is `add --all` + `commit`,
   and stash keeps untracked files. Rebase, reset and branch surgery stay in the
-  terminal, which the menu links to. Every call runs with
+  terminal (the header's Terminal button). Every call runs with
   `GIT_TERMINAL_PROMPT=0`, so a missing credential fails with git's message
   instead of hanging the request.
 - **It stays out of a live run's way.** Ops that change the tree (pull, commit,

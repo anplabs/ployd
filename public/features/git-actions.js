@@ -2,7 +2,6 @@
 import { api, esc, toast } from '../core/api.js';
 import { $, icon, scopePath, state } from '../core/state.js';
 import { anchorMenu, menuArrowNav } from './desktop.js';
-import { openTerminalAt } from './terminal.js';
 import { refreshRepoBranchCard } from './workspaces.js';
 
 
@@ -14,8 +13,8 @@ import { refreshRepoBranchCard } from './workspaces.js';
 //
 // The board only ever sends an op *name* (server/gitActions.ts owns the
 // allowlist and the argv), and acts on the checkout in scope: the open worktree,
-// or the repo root. Anything past these five is what the Terminal item at the
-// bottom of the menu is for.
+// or the repo root. Anything past these five is what the header's Terminal
+// button is for.
 
 // checkout key -> { status, at } | 'loading'. A status is re-read when the
 // menu opens, after every action, on window focus, and when it is older than
@@ -131,15 +130,7 @@ function renderGitMenu(repoId) {
     ${item('fetch', 'refresh-cw', 'Fetch', noRemote ? 'No remote configured' : 'Update remote branches, prune deleted ones', { disabled: noRemote })}
     ${item('stash', 'archive', 'Stash changes', s.changed ? `Set ${plural(s.changed, 'file')} aside, untracked included` : 'Nothing to stash', { disabled: blocked || !s.changed })}
     ${s.stashes ? item('stash-pop', 'archive-restore', 'Pop stash', `Restore the latest of ${plural(s.stashes, 'stash')}`, { disabled: blocked }) : ''}
-    ${busyNote}
-    <div class="quick-menu-title quick-menu-sep">More</div>
-    <button class="quick-menu-item" role="menuitem" data-git-terminal>
-      ${icon('terminal')}
-      <span class="quick-menu-item-body">
-        <span class="quick-menu-item-label">Open terminal here</span>
-        <span class="quick-menu-item-hint">Rebase, reset, branches: anything else</span>
-      </span>
-    </button>`;
+    ${busyNote}`;
   const input = menu.querySelector('#git-commit-msg');
   if (draft) input.value = draft;
   if (hadFocus && !input.disabled) input.focus();
@@ -237,12 +228,6 @@ export function init() {
     commitFromMenu();
   });
   menu.addEventListener('click', (e) => {
-    if (e.target.closest('[data-git-terminal]')) {
-      closeGitMenu();
-      const repoId = workspaceRepoId();
-      if (repoId) openTerminalAt(repoId, scopePath());
-      return;
-    }
     const btn = e.target.closest('[data-git-op]');
     if (!btn || btn.getAttribute('aria-disabled') === 'true') return;
     runGit(btn.dataset.gitOp);
