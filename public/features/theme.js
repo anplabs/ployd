@@ -66,12 +66,13 @@ function initTheme() {
 // Which tint the board wears, independent of light/dark: every palette has
 // both halves, so "System" keeps following the OS whatever the colors are.
 // Device-local in localStorage like the theme; the inline <head> script reads
-// the same key so the first paint is already tinted. 'paper' is the original
-// warm look and is the absence of data-palette, not a CSS block of its own.
+// the same key so the first paint is already tinted. 'ployd' is the brand look
+// (docs/BRAND.md) and is the absence of data-palette, not a CSS block of its
+// own; 'paper' is the original warm look, kept as a palette of its own.
 const PALETTE_KEY = 'ployd.palette';
-const DEFAULT_PALETTE = 'paper';
-const PALETTES = ['paper', 'graphite', 'nord', 'solarized', 'rose-pine'];
-const PALETTE_LABEL = { paper: 'Paper', graphite: 'Graphite', nord: 'Nord', solarized: 'Solarized', 'rose-pine': 'Rosé Pine' };
+const DEFAULT_PALETTE = 'ployd';
+const PALETTES = ['ployd', 'paper', 'graphite', 'nord', 'solarized', 'rose-pine'];
+const PALETTE_LABEL = { ployd: 'Ployd', paper: 'Paper', graphite: 'Graphite', nord: 'Nord', solarized: 'Solarized', 'rose-pine': 'Rosé Pine' };
 
 function currentPalette() {
   try {

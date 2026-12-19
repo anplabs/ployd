@@ -1,34 +1,38 @@
-/* ── Ployd — warm "paper" theme, Claude-desktop inspired ──────
-   Soft, rounded and roomy, after the current ChatGPT / Claude desktop apps:
-   a quiet chrome frame (top bar + project rail) around one rounded work
-   sheet, pill-shaped controls, hairline borders, and layered low-contrast
-   shadows instead of heavy outlines. Shape, elevation and type live in the
-   tokens below so every component draws from the same scale.
+/* ── Ployd — brand theme ─────────────────────────────────────
+   The default look follows the brand (docs/BRAND.md): a deep developer
+   background (#101119), cream text, and one lime accent (#91EF5B) that
+   means execution and activity — the color of a running agent.
+   Soft, rounded and roomy: a quiet chrome frame (top bar + project rail)
+   around one rounded work sheet, pill-shaped controls, hairline borders,
+   and layered low-contrast shadows instead of heavy outlines. Shape,
+   elevation and type live in the tokens below so every component draws
+   from the same scale.
    Light is the base; dark overrides the same token names so component
-   rules never need to branch. Theme follows the OS by default and can
-   be pinned to light/dark via data-theme on <html> (see theme.js).
-   A color theme (data-palette) re-tints the same tokens on top — see
-   "color themes" below. */
+   rules never need to branch. Lime is too pale to read as text on white,
+   so the light half uses a deeper green of the same hue for --accent.
+   Theme follows the OS by default and can be pinned to light/dark via
+   data-theme on <html> (see theme.js). A color theme (data-palette)
+   re-tints the same tokens on top — see "color themes" below. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
   color-scheme: light;
 
-  /* surfaces — warm off-white "paper" */
-  --bg: #f3efe8;
-  --bg-raised: #faf8f4;
-  --bg-card: #fffefb;
-  --bg-hover: #efe9e0;
-  --border: #e6ddcf;
-  --card-hover-border: #d8cdbb;
+  /* surfaces — cool neutral, tinted toward the brand background */
+  --bg: #f2f3f6;
+  --bg-raised: #f9fafb;
+  --bg-card: #ffffff;
+  --bg-hover: #e9ebf0;
+  --border: #e0e2e9;
+  --card-hover-border: #cbcfd9;
 
-  /* text */
-  --text: #2a2723;
-  --text-dim: #857a6b;
+  /* text — brand ink */
+  --text: #101119;
+  --text-dim: #5f6273;
 
-  /* Claude terracotta accent */
-  --accent: #d97757;
-  --accent-soft: #d9775733;
+  /* brand lime, deepened so it passes contrast as text on white */
+  --accent: #3a8419;
+  --accent-soft: #3a84192b;
   /* text on a solid accent fill (primary buttons) — a pale accent needs dark */
   --accent-text: #fff;
 
@@ -49,15 +53,15 @@
   --blue-soft: #4a7fb533;
 
   /* prompt / tool blocks */
-  --prompt-bg: #f6eef3;
-  --prompt-border: #e6cfe2;
-  --tool-bg: #f6f2ea;
+  --prompt-bg: #f0f6eb;
+  --prompt-border: #d5e7c7;
+  --tool-bg: #f4f5f7;
 
-  /* scrims & shadows — soft and warm */
-  --overlay: rgba(43, 36, 28, .34);
-  --shadow: 0 8px 30px rgba(70, 58, 44, .14);
-  --shadow-menu: 0 12px 34px rgba(70, 58, 44, .16);
-  --shadow-drawer: -12px 0 40px rgba(70, 58, 44, .16);
+  /* scrims & shadows — soft, tinted with the brand ink */
+  --overlay: rgba(16, 17, 25, .34);
+  --shadow: 0 8px 30px rgba(16, 17, 25, .12);
+  --shadow-menu: 0 12px 34px rgba(16, 17, 25, .14);
+  --shadow-drawer: -12px 0 40px rgba(16, 17, 25, .14);
 
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --serif: Georgia, "Times New Roman", serif;
@@ -93,18 +97,19 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --bg: #1b1a18;
-    --bg-raised: #24221f;
-    --bg-card: #2c2a26;
-    --bg-hover: #35322d;
-    --border: #38352f;
-    --card-hover-border: #4a463d;
+    --bg: #101119;
+    --bg-raised: #161822;
+    --bg-card: #1c1e2a;
+    --bg-hover: #242736;
+    --border: #272a39;
+    --card-hover-border: #3a3e52;
 
-    --text: #ece7dd;
-    --text-dim: #a29a8c;
+    --text: #f5f1e8;
+    --text-dim: #9a9cab;
 
-    --accent: #d97757;
-    --accent-soft: #d9775733;
+    --accent: #91ef5b;
+    --accent-soft: #91ef5b2e;
+    --accent-text: #101119;
 
     --groom: #d98fe0;
     --groom-soft: #d98fe033;
@@ -121,9 +126,9 @@
     --blue: #7ba8d9;
     --blue-soft: #7ba8d933;
 
-    --prompt-bg: #2c2536;
-    --prompt-border: #453a5e;
-    --tool-bg: #211f1d;
+    --prompt-bg: #1a2219;
+    --prompt-border: #2f4127;
+    --tool-bg: #13141d;
 
     --overlay: rgba(0, 0, 0, .55);
     --shadow: 0 8px 30px rgba(0, 0, 0, .45);
@@ -140,18 +145,19 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #1b1a18;
-  --bg-raised: #24221f;
-  --bg-card: #2c2a26;
-  --bg-hover: #35322d;
-  --border: #38352f;
-  --card-hover-border: #4a463d;
+  --bg: #101119;
+  --bg-raised: #161822;
+  --bg-card: #1c1e2a;
+  --bg-hover: #242736;
+  --border: #272a39;
+  --card-hover-border: #3a3e52;
 
-  --text: #ece7dd;
-  --text-dim: #a29a8c;
+  --text: #f5f1e8;
+  --text-dim: #9a9cab;
 
-  --accent: #d97757;
-  --accent-soft: #d9775733;
+  --accent: #91ef5b;
+  --accent-soft: #91ef5b2e;
+  --accent-text: #101119;
 
   --groom: #d98fe0;
   --groom-soft: #d98fe033;
@@ -168,9 +174,9 @@
   --blue: #7ba8d9;
   --blue-soft: #7ba8d933;
 
-  --prompt-bg: #2c2536;
-  --prompt-border: #453a5e;
-  --tool-bg: #211f1d;
+  --prompt-bg: #1a2219;
+  --prompt-border: #2f4127;
+  --tool-bg: #13141d;
 
   --overlay: rgba(0, 0, 0, .55);
   --shadow: 0 8px 30px rgba(0, 0, 0, .45);
@@ -187,11 +193,48 @@
    data-scheme (light | dark, always resolved — the OS preference included —
    by theme.js and the inline <head> script) picks which half of it applies.
    Each palette only overrides what it changes; anything it leaves alone
-   falls through to the Paper tokens above for the same scheme, which is why
+   falls through to the brand tokens above for the same scheme, which is why
    the light half is scoped to :not([data-scheme="dark"]) rather than bare.
    Semantic hues (green/red/purple…) stay shared so status reads the same in
    every theme. To add one: a light + dark block here, an <option> in
    #setting-palette, and an entry in PALETTES (theme.js). */
+
+/* Paper — the original warm off-white look, terracotta accent */
+:root[data-palette="paper"]:not([data-scheme="dark"]) {
+  --bg: #f3efe8;
+  --bg-raised: #faf8f4;
+  --bg-card: #fffefb;
+  --bg-hover: #efe9e0;
+  --border: #e6ddcf;
+  --card-hover-border: #d8cdbb;
+  --text: #2a2723;
+  --text-dim: #857a6b;
+  --accent: #d97757;
+  --accent-soft: #d9775733;
+  --prompt-bg: #f6eef3;
+  --prompt-border: #e6cfe2;
+  --tool-bg: #f6f2ea;
+  --overlay: rgba(43, 36, 28, .34);
+  --shadow: 0 8px 30px rgba(70, 58, 44, .14);
+  --shadow-menu: 0 12px 34px rgba(70, 58, 44, .16);
+  --shadow-drawer: -12px 0 40px rgba(70, 58, 44, .16);
+}
+:root[data-palette="paper"][data-scheme="dark"] {
+  --bg: #1b1a18;
+  --bg-raised: #24221f;
+  --bg-card: #2c2a26;
+  --bg-hover: #35322d;
+  --border: #38352f;
+  --card-hover-border: #4a463d;
+  --text: #ece7dd;
+  --text-dim: #a29a8c;
+  --accent: #d97757;
+  --accent-soft: #d9775733;
+  --accent-text: #fff;
+  --prompt-bg: #2c2536;
+  --prompt-border: #453a5e;
+  --tool-bg: #211f1d;
+}
 
 /* Graphite — neutral grays, blue accent */
 :root[data-palette="graphite"]:not([data-scheme="dark"]) {
@@ -223,6 +266,7 @@
   --text: #ececef;
   --text-dim: #9d9da6;
   --accent: #4b8bf5;
+  --accent-text: #fff;
   --accent-soft: #4b8bf533;
   --prompt-bg: #1f2333;
   --prompt-border: #343c5c;
@@ -300,6 +344,7 @@
   --text: #eee8d5;
   --text-dim: #93a1a1;
   --accent: #268bd2;
+  --accent-text: #fff;
   --accent-soft: #268bd240;
   --prompt-bg: #0b3445;
   --prompt-border: #1f5266;
@@ -368,6 +413,9 @@ button { font-family: inherit; }
 .brand-icon { width: 32px; height: 32px; border-radius: var(--radius-sm); display: block; object-fit: contain; flex: none; }
 .brand h1 { font-family: var(--font-display); font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.2; white-space: nowrap; }
 .brand h1::after { content: ""; }
+/* The drawn lowercase wordmark (docs/BRAND.md): sized by height, colored by
+   the theme's text, so it reads cream on dark and ink on light. */
+.brand .wordmark { display: block; height: 19px; width: auto; margin-bottom: 2px; overflow: visible; }
 .brand > div { min-width: 0; overflow: hidden; }
 .tagline { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -888,6 +936,7 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .worktree-task-link { cursor: pointer; }
 /* The same three checkout actions, one worktree per row. They stay icon-only —
    the row is a dense list — but not so small they're hard to hit. */
+.worktree-row.removing > :not(.btn) { opacity: .5; }
 .worktree-row .btn { flex: none; padding: 5px 9px; font-size: 11px; min-height: 26px; }
 
 /* ── project sidebar ("sidebar" layout) ──
@@ -2427,7 +2476,7 @@ a.chip.pr:hover { border-color: currentColor; }
 .git-badge {
   min-width: 16px; height: 16px; padding: 0 5px; margin-left: 2px; border-radius: 8px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent); color: var(--bg-raised);
+  background: var(--accent); color: var(--accent-text);
   font-size: 10.5px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
 }
 .git-menu { min-width: 300px; }
@@ -2597,6 +2646,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
   box-shadow: var(--shadow-pop); animation: toast-in .24s var(--ease);
 }
 .toast.info { border-color: var(--accent); }
+.toast.progress { display: flex; align-items: center; gap: 10px; }
+.btn .spinner { width: 12px; height: 12px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 .update-banner { display: flex; align-items: center; gap: 10px; }
@@ -2616,7 +2667,7 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
   height: 42vh; min-height: 240px;
   display: flex; flex-direction: column;
-  background: #0b0e14;
+  background: #101119;
   border-top: 1px solid var(--border);
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.28);
 }
@@ -2686,7 +2737,7 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 /* The same mount, re-parented into the work area as a tab (sidebar layout). It
    brings its own dark surface, since it no longer sits inside the panel that
    used to provide one. */
-.terminal-mount-tabbed { background: #0b0e14; padding: 10px 12px; }
+.terminal-mount-tabbed { background: #101119; padding: 10px 12px; }
 /* Every session keeps its own mounted xterm so switching tabs preserves the
    scrollback; only the active pane is displayed. */
 .terminal-pane { height: 100%; }

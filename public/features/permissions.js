@@ -12,6 +12,7 @@ import { notificationsOn, showBrowserNotification } from './settings.js';
 import { playSound } from './sounds.js';
 import { openTaskModal } from './task-modal.js';
 import { openTaskTerminal } from './terminal.js';
+import { trackWorktreeRemoval } from './workspaces.js';
 import { openStackedTask } from './worktrees.js';
 
 
@@ -156,10 +157,12 @@ function taskCoreActions(t) {
     actions.push({ id: 'copy-wt', label: 'Copy worktree path', cls: 'ghost', title: t.worktreePath,
       run: async () => { await navigator.clipboard.writeText(t.worktreePath); toast('Worktree path copied', 'info'); } });
     // A shared card runs in a worktree it doesn't own; only its worktree's bar removes it.
-    if (!isLive(t) && !sharesWorktree(t)) {
+    if (!isLive(t) && !sharesWorktree(t) && !state.removingWorktrees.has(t.worktreePath)) {
       actions.push({ id: 'rm-wt', label: 'Remove worktree', cls: 'ghost danger',
         run: async () => {
-          const { leftover } = await api('POST', `/api/tasks/${t.id}/worktree/remove`);
+          if (state.removingWorktrees.has(t.worktreePath)) return;
+          const { leftover } = await trackWorktreeRemoval(t.worktreePath, `Removing the worktree of "${t.title}"…`,
+            () => api('POST', `/api/tasks/${t.id}/worktree/remove`));
           toast(leftover ? 'Worktree removed — some files were left on disk' : 'Worktree removed', 'info');
         } });
     }

@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  Source of docs/hero.png (the README banner). Not part of the app: a static
+  composition in the brand style (docs/BRAND.md) that build/make-icons.sh
+  rasterizes with headless Chrome at 1280x640 @2x. The board on the right is
+  an illustration in the app's own tokens, not a live screenshot.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    --bg: #101119; --raised: #161822; --card: #1c1e2a; --border: #262938;
+    --text: #f5f1e8; --dim: #9a9cab; --lime: #91ef5b;
+    --blue: #7ba8d9; --teal: #4fc1b8; --violet: #a394e6;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background:
+      radial-gradient(620px 420px at 78% 40%, rgba(145, 239, 91, .10), transparent 70%),
+      linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px) 0 0 / 32px 32px,
+      linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px) 0 0 / 32px 32px,
+      var(--bg);
+    color: var(--text); font-family: var(--sans);
+    position: relative;
+  }
+  .left { position: absolute; left: 72px; top: 96px; width: 580px; }
+  .lockup { height: 64px; display: block; }
+  .tag { margin-top: 14px; font-family: var(--mono); font-size: 16px; color: var(--dim); letter-spacing: .02em; }
+  h1 { margin-top: 48px; font-size: 37px; line-height: 1.12; font-weight: 700; letter-spacing: -.02em; }
+  h1 em { font-style: normal; color: var(--lime); }
+  ul { list-style: none; margin-top: 34px; display: grid; gap: 14px; }
+  li { display: flex; align-items: center; gap: 14px; font-size: 18px; color: #d9d6cf; }
+  li svg { width: 20px; height: 20px; stroke: var(--lime); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .runs { margin-top: 38px; display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 14px; color: var(--dim); }
+  .pill { border: 1px solid var(--border); background: var(--raised); color: var(--text); border-radius: 999px; padding: 7px 14px; }
+
+  .win { position: absolute; left: 676px; top: 86px; width: 700px; height: 600px; background: var(--raised);
+    border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.55); overflow: hidden; }
+  .bar { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; background: #3a3d4d; }
+  .bar img { height: 16px; margin-left: 16px; }
+  .cols { display: flex; gap: 12px; padding: 16px; }
+  .col { width: 180px; flex: none; }
+  .col h4 { display: flex; align-items: center; gap: 7px; font-size: 10.5px; letter-spacing: .1em; color: var(--dim); margin: 0 0 10px 4px; }
+  .col h4 b { width: 7px; height: 7px; border-radius: 50%; }
+  .col h4 span { margin-left: auto; margin-right: 6px; font-weight: 400; }
+  .c { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; margin-bottom: 10px; }
+  .c.live { border-color: rgba(145,239,91,.55); box-shadow: 0 0 0 3px rgba(145,239,91,.10); }
+  .c p { font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip { font-family: var(--mono); font-size: 9.5px; color: var(--dim); border: 1px solid var(--border); border-radius: 999px; padding: 2px 7px; }
+  .chip.g { color: var(--lime); border-color: rgba(145,239,91,.35); }
+  .meta { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .spin { width: 9px; height: 9px; border-radius: 50%; border: 2px solid rgba(145,239,91,.25); border-top-color: var(--lime); }
+  .grade { margin-left: auto; color: var(--bg); background: var(--lime); border-radius: 6px; padding: 1px 6px; font-weight: 700; }
+</style>
+</head>
+<body>
+  <section class="left">
+    <img class="lockup" src="../assets/wordmark.svg" alt="ployd" />
+    <div class="tag">your local coding-agent orchestrator</div>
+    <h1>Run many coding agents <em>in parallel</em>, from one calm Kanban board.</h1>
+    <ul>
+      <li><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Live sessions: tool calls, subagents, cost and the diff</li>
+      <li><svg viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>A code review grades every branch before you merge</li>
+      <li><svg viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Runs on your machine, on your subscription login</li>
+    </ul>
+    <div class="runs">runs on <span class="pill">Claude Code</span><span class="pill">Codex</span><span class="pill">Grok</span></div>
+  </section>
+
+  <section class="win" aria-hidden="true">
+    <div class="bar"><i></i><i></i><i></i><img src="../assets/wordmark.svg" alt="" /></div>
+    <div class="cols">
+      <div class="col">
+        <h4><b style="background:var(--blue)"></b>READY<span>2</span></h4>
+        <div class="c"><p>Fix flaky checkout e2e test</p><div class="chips"><span class="chip">web</span><span class="chip">sonnet</span></div></div>
+        <div class="c"><p>Offline cache for the activity feed</p><div class="chips"><span class="chip">web</span><span class="chip">opus</span><span class="chip">PR</span></div></div>
+      </div>
+      <div class="col">
+        <h4><b style="background:var(--lime)"></b>RUNNING<span>3/8</span></h4>
+        <div class="c live"><p>Push notification opt-in screen</p><div class="chips"><span class="chip">web</span><span class="chip">Grok</span></div><div class="meta"><span class="spin"></span>1m 27s</div></div>
+        <div class="c live"><p>Paginate the /orders API</p><div class="chips"><span class="chip">api</span><span class="chip">Codex</span><span class="chip g">ployd/paginate-orders</span></div><div class="meta"><span class="spin"></span>3m 27s</div></div>
+        <div class="c live"><p>Migrate auth to passkeys</p><div class="chips"><span class="chip">web</span><span class="chip">opus</span><span class="chip">2 subagents</span></div><div class="meta"><span class="spin"></span>7m 27s · $1.84</div></div>
+      </div>
+      <div class="col">
+        <h4><b style="background:var(--violet)"></b>VALIDATION<span>2</span></h4>
+        <div class="c"><p>Add OpenTelemetry tracing to workers</p><div class="chips"><span class="chip">api</span><span class="chip g">ployd/otel</span></div><div class="meta">$2.41<span class="grade">4/5</span></div></div>
+        <div class="c"><p>Retry webhook deliveries with backoff</p><div class="chips"><span class="chip">api</span><span class="chip">sonnet</span></div><div class="meta">$0.92<span class="grade">5/5</span></div></div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

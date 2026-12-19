@@ -99,7 +99,7 @@ function createWindow(): void {
     minWidth: 720,
     minHeight: 480,
     title: 'Ployd',
-    backgroundColor: '#1a1436',
+    backgroundColor: '#101119',
     titleBarStyle: 'hiddenInset', // native mac traffic lights over the UI
     show: false,
     icon: path.join(appRoot(), 'build', 'icon.png'),

@@ -7,7 +7,7 @@ import { openDrawer } from './drawer.js';
 import { openRepoSettingsModal } from './repo-settings.js';
 import { openTerminalAt } from './terminal.js';
 import { closeWorkspaceMenu } from './workspace-menu.js';
-import { exitWorkspace, openWorkspacePopover, refreshRepoWorktreesCard } from './workspaces.js';
+import { exitWorkspace, openWorkspacePopover, refreshRepoWorktreesCard, trackWorktreeRemoval } from './workspaces.js';
 
 
 // Load-time wiring. Called from app.js in the original source order.
@@ -79,10 +79,12 @@ export function init() {
     if (ideBtn) { openInIde(state.view.repoId, ideBtn.dataset.ideWt, ideBtn); return; }
     const wtPath = e.target.closest('[data-rm-wt]')?.dataset.rmWt;
     if (!wtPath) return;
+    if (state.removingWorktrees.has(wtPath)) return;
     if (!confirm(`Remove worktree?\n${wtPath}\n\nThis discards any uncommitted changes in it.`)) return;
     const repoId = state.view.repoId;
     try {
-      const { leftover } = await api('POST', `/api/repos/${repoId}/worktrees/remove`, { path: wtPath });
+      const { leftover } = await trackWorktreeRemoval(wtPath, 'Removing the worktree…',
+        () => api('POST', `/api/repos/${repoId}/worktrees/remove`, { path: wtPath }));
       toast(leftover ? 'Worktree removed — some files were left on disk' : 'Worktree removed', 'info');
       await refreshRepoWorktreesCard(repoId, true);
     } catch (e2) {

@@ -166,7 +166,7 @@ function createPane() {
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
     fontSize: 13,
     cursorBlink: true,
-    theme: { background: '#0b0e14', foreground: '#d7dce5', cursor: '#d7dce5' },
+    theme: { background: '#101119', foreground: '#e6e3dc', cursor: '#91ef5b' },
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
