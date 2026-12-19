@@ -172,6 +172,14 @@ function closeSwitcherMenu(refocus) {
 let creatingFor = null; // repoId while the dialog is open
 let wtMode = 'new'; // 'new' | 'existing'
 let candidateSeq = 0; // only the latest branch listing fills the picker
+let prSeq = 0; // only the latest open-PR lookup moves "Pull request into"
+
+// The existing-branch picker: a text box that filters the branch list as you
+// type. `candidates` is the last listing ({ name, kind, path, blocked, note }),
+// `picked` the branch the dialog will open (empty until one is chosen).
+const combo = { candidates: [], loaded: false, loading: false, picked: '', matches: [], active: -1 };
+
+const DEFAULT_TARGET_HINT = "Where the worktree's pull request goes. When the branch already has an open PR, its base is picked for you.";
 
 function setWorktreeMode(mode) {
   wtMode = mode;
@@ -183,9 +191,12 @@ function setWorktreeMode(mode) {
   $('#worktree-new-fields').classList.toggle('hidden', mode !== 'new');
   $('#worktree-existing-fields').classList.toggle('hidden', mode !== 'existing');
   if (mode === 'existing') {
-    if (!$('#worktree-existing').options.length) loadCandidates(creatingFor, false);
+    if (!combo.loaded && !combo.loading) loadCandidates(creatingFor, false);
     $('#worktree-existing').focus();
-  } else $('#worktree-branch').focus();
+  } else {
+    closeBranchList();
+    $('#worktree-branch').focus();
+  }
 }
 
 // What picking a branch will do, said before the click.
@@ -196,41 +207,208 @@ const WHERE_TEXT = {
   worktree: 'open in another worktree',
 };
 
+function pickedCandidate() {
+  return combo.candidates.find((c) => c.name === combo.picked) || null;
+}
+
 function syncExistingHint() {
-  const opt = $('#worktree-existing').selectedOptions[0];
+  const c = pickedCandidate();
   const hint = $('#worktree-existing-hint');
-  if (!opt || !opt.value) { hint.textContent = 'A branch you already work on, here or on origin.'; return; }
-  const kind = opt.dataset.kind;
-  hint.textContent = kind === 'remote' ? `Only on origin. Ployd creates a local ${opt.value} that tracks it.`
-    : kind === 'worktree' ? `Already checked out at ${opt.dataset.path}. Ployd uses that checkout as it is, and Remove only forgets it.`
+  if (!c) { hint.textContent = 'A branch you already work on, here or on origin. Type any part of its name.'; return; }
+  hint.textContent = c.kind === 'remote' ? `Only on origin. Ployd creates a local ${c.name} that tracks it.`
+    : c.kind === 'worktree' ? `Already checked out at ${c.path}. Ployd uses that checkout as it is, and Remove only forgets it.`
       : 'Opens in a new checkout. Your commits on it are kept as they are.';
+}
+
+// Every word of the query must appear in the name, in any order, ignoring case
+// ("billing fix" finds feat/fix-billing). Exact and prefix hits sort first;
+// otherwise the listing's own order (local before origin) is kept.
+function branchMatches(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return combo.candidates.slice();
+  const words = q.split(/\s+/);
+  const rank = (name) => {
+    const n = name.toLowerCase();
+    if (n === q) return 0;
+    if (n.startsWith(q) || n.split('/').pop().startsWith(q)) return 1;
+    return n.includes(q) ? 2 : 3;
+  };
+  return combo.candidates
+    .map((c, i) => ({ c, i, n: c.name.toLowerCase() }))
+    .filter(({ n }) => words.every((w) => n.includes(w)))
+    .sort((a, b) => rank(a.c.name) - rank(b.c.name) || a.i - b.i)
+    .map(({ c }) => c);
+}
+
+// The name with every typed word marked, escaped piece by piece.
+function highlightName(name, query) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return esc(name);
+  const lower = name.toLowerCase();
+  const hit = new Array(name.length).fill(false);
+  for (const w of words) {
+    for (let at = lower.indexOf(w); at !== -1; at = lower.indexOf(w, at + 1)) hit.fill(true, at, at + w.length);
+  }
+  let out = '';
+  for (let i = 0; i < name.length;) {
+    let j = i;
+    while (j < name.length && hit[j] === hit[i]) j++;
+    out += hit[i] ? `<mark>${esc(name.slice(i, j))}</mark>` : esc(name.slice(i, j));
+    i = j;
+  }
+  return out;
+}
+
+const MAX_BRANCH_ROWS = 200;
+
+function renderBranchList() {
+  const list = $('#worktree-existing-list');
+  const input = $('#worktree-existing');
+  const query = input.value;
+  if (combo.loading && !combo.candidates.length) {
+    list.innerHTML = '<span class="branch-combo-empty">Loading branches…</span>';
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  combo.matches = branchMatches(query).slice(0, MAX_BRANCH_ROWS);
+  if (combo.active >= combo.matches.length || (combo.active >= 0 && combo.matches[combo.active].blocked)) combo.active = -1;
+  if (combo.active < 0) combo.active = combo.matches.findIndex((c) => !c.blocked);
+  if (!combo.matches.length) {
+    list.innerHTML = `<span class="branch-combo-empty">${combo.candidates.length ? 'No branch matches. Fetch if it is new on origin.' : 'No branches found'}</span>`;
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  let group = '';
+  list.innerHTML = combo.matches.map((c, i) => {
+    const g = c.kind === 'remote' ? 'Only on origin' : 'Local branches';
+    const head = g !== group ? `<span class="branch-combo-group" role="presentation">${g}</span>` : '';
+    group = g;
+    const cls = ['branch-combo-option', i === combo.active ? 'active' : '', c.name === combo.picked ? 'selected' : ''].filter(Boolean).join(' ');
+    return `${head}<span class="${cls}" role="option" id="wt-branch-opt-${i}" data-index="${i}"
+      aria-selected="${c.name === combo.picked}"${c.blocked ? ' aria-disabled="true"' : ''} title="${esc(c.name)}">
+      <span class="branch-combo-name">${highlightName(c.name, query)}</span>
+      ${c.note ? `<span class="branch-combo-note">${esc(c.note)}</span>` : ''}
+    </span>`;
+  }).join('');
+  if (combo.active >= 0) {
+    input.setAttribute('aria-activedescendant', `wt-branch-opt-${combo.active}`);
+    list.querySelector(`#wt-branch-opt-${combo.active}`)?.scrollIntoView({ block: 'nearest' });
+  } else input.removeAttribute('aria-activedescendant');
+}
+
+const branchListOpen = () => !$('#worktree-existing-list').classList.contains('hidden');
+
+function openBranchList() {
+  $('#worktree-existing-list').classList.remove('hidden');
+  $('#worktree-existing').setAttribute('aria-expanded', 'true');
+  renderBranchList();
+}
+
+function closeBranchList() {
+  $('#worktree-existing-list').classList.add('hidden');
+  const input = $('#worktree-existing');
+  input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-activedescendant');
+  // Leaving the box puts the picked name back, so what it shows is what opens.
+  if (combo.picked) input.value = combo.picked;
+}
+
+function moveActive(step) {
+  const n = combo.matches.length;
+  if (!n) return;
+  let i = combo.active;
+  for (let k = 0; k < n; k++) {
+    i = (i + step + n) % n;
+    if (!combo.matches[i].blocked) { combo.active = i; break; }
+  }
+  renderBranchList();
+}
+
+function pickBranch(c) {
+  if (!c || c.blocked) return;
+  const changed = combo.picked !== c.name;
+  combo.picked = c.name;
+  $('#worktree-existing').value = c.name;
+  closeBranchList();
+  syncExistingHint();
+  if (changed) followOpenPr(creatingFor, c.name);
+}
+
+// Picking a branch that already has an open pull request points "Pull request
+// into" at that PR's base, so the worktree opens on the PR as it is.
+async function followOpenPr(repoId, branch) {
+  const seq = ++prSeq;
+  const hint = $('#worktree-target-hint');
+  hint.textContent = `Looking for an open pull request on ${branch}…`;
+  let pr = null;
+  try { ({ pr } = await api('GET', `/api/repos/${repoId}/branch-pr?branch=${encodeURIComponent(branch)}`)); } catch { /* no gh, no answer */ }
+  if (seq !== prSeq || creatingFor !== repoId || combo.picked !== branch) return;
+  const target = $('#worktree-target');
+  if (!pr) {
+    hint.textContent = `${branch} has no open pull request. Its PR will go into the branch picked here.`;
+    return;
+  }
+  if ([...target.options].some((o) => o.value === pr.base)) {
+    target.value = pr.base;
+    hint.textContent = `PR #${pr.number} already merges ${branch} into ${pr.base}, so that is picked.`;
+  } else {
+    hint.textContent = `PR #${pr.number} merges ${branch} into ${pr.base}, which is not a local branch here. Fetch or check it out to target it.`;
+  }
 }
 
 async function loadCandidates(repoId, fetch) {
   const seq = ++candidateSeq;
-  const select = $('#worktree-existing');
   const btn = $('#worktree-fetch');
   if (fetch) btn.disabled = true;
-  if (!select.options.length) { select.innerHTML = '<option value="">Loading…</option>'; select.disabled = true; }
+  combo.loading = true;
+  if (branchListOpen()) renderBranchList();
   let data = { local: [], remote: [], fetchError: null };
   try { data = await api('GET', `/api/repos/${repoId}/worktree-branches${fetch ? '?fetch=1' : ''}`); } catch (e) { toast(e.message); }
   if (seq !== candidateSeq || creatingFor !== repoId) return;
   btn.disabled = false;
+  combo.loading = false;
+  combo.loaded = true;
   if (data.fetchError) toast(`Fetch failed: ${data.fetchError}`);
-  const keep = select.value;
-  const localOpts = data.local.map((b) => {
-    const blocked = b.where === 'root' || b.where === 'workspace' || b.where === 'card';
-    const note = b.where ? ` (${WHERE_TEXT[b.where]})` : '';
-    return `<option value="${esc(b.name)}" data-kind="${b.where === 'worktree' ? 'worktree' : 'local'}" data-path="${esc(b.path || '')}"${blocked ? ' disabled' : ''}>${esc(b.name)}${esc(note)}</option>`;
-  }).join('');
-  const remoteOpts = data.remote.map((b) => `<option value="${esc(b)}" data-kind="remote">${esc(b)}</option>`).join('');
-  select.innerHTML = (localOpts ? `<optgroup label="Local branches">${localOpts}</optgroup>` : '')
-    + (remoteOpts ? `<optgroup label="Only on origin">${remoteOpts}</optgroup>` : '')
-    || '<option value="">No branches found</option>';
-  const usable = [...select.options].filter((o) => o.value && !o.disabled);
-  select.value = usable.some((o) => o.value === keep) ? keep : (usable[0]?.value || '');
-  select.disabled = !usable.length;
+  combo.candidates = [
+    ...data.local.map((b) => ({
+      name: b.name,
+      kind: b.where === 'worktree' ? 'worktree' : 'local',
+      path: b.path || '',
+      blocked: b.where === 'root' || b.where === 'workspace' || b.where === 'card',
+      note: b.where ? WHERE_TEXT[b.where] : '',
+    })),
+    ...data.remote.map((name) => ({ name, kind: 'remote', path: '', blocked: false, note: '' })),
+  ];
+  const still = pickedCandidate();
+  if (!still || still.blocked) combo.picked = '';
+  if (branchListOpen()) renderBranchList();
   syncExistingHint();
+}
+
+function onBranchKeydown(e) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!branchListOpen()) openBranchList();
+    else moveActive(e.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if (e.key === 'Enter') {
+    // Enter picks the highlighted branch; with one already picked and the list
+    // closed it falls through to the dialog (Create).
+    if (branchListOpen() && combo.matches[combo.active]) {
+      e.preventDefault();
+      e.stopPropagation();
+      pickBranch(combo.matches[combo.active]);
+    }
+    return;
+  }
+  if (e.key === 'Escape' && branchListOpen()) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeBranchList();
+    return;
+  }
+  if (e.key === 'Tab') closeBranchList();
 }
 
 async function openNewWorktreeModal(repoId = state.view.repoId) {
@@ -240,7 +418,11 @@ async function openNewWorktreeModal(repoId = state.view.repoId) {
   $('#worktree-modal-repo').textContent = repo.name;
   $('#worktree-branch').value = '';
   $('#worktree-name').value = '';
-  $('#worktree-existing').innerHTML = '';
+  Object.assign(combo, { candidates: [], loaded: false, loading: false, picked: '', matches: [], active: -1 });
+  $('#worktree-existing').value = '';
+  closeBranchList();
+  syncExistingHint();
+  $('#worktree-target-hint').textContent = DEFAULT_TARGET_HINT;
   const selects = [$('#worktree-base'), $('#worktree-target')];
   for (const sel of selects) { sel.innerHTML = '<option value="">Loading…</option>'; sel.disabled = true; }
   $('#modal-worktree').classList.remove('hidden');
@@ -256,6 +438,7 @@ async function openNewWorktreeModal(repoId = state.view.repoId) {
 
 function closeNewWorktreeModal() {
   creatingFor = null;
+  closeBranchList();
   $('#modal-worktree').classList.add('hidden');
 }
 
@@ -263,7 +446,12 @@ async function createWorktree() {
   const repoId = creatingFor;
   if (!repoId) return;
   const existing = wtMode === 'existing';
-  const branch = existing ? $('#worktree-existing').value : $('#worktree-branch').value.trim();
+  if (existing && !combo.picked) {
+    // A name typed in full counts as picked, even without choosing it from the list.
+    const typed = combo.candidates.find((c) => c.name === $('#worktree-existing').value.trim() && !c.blocked);
+    if (typed) pickBranch(typed);
+  }
+  const branch = existing ? combo.picked : $('#worktree-branch').value.trim();
   if (!branch) {
     toast(existing ? 'Pick a branch' : 'Name the branch');
     (existing ? $('#worktree-existing') : $('#worktree-branch')).focus();
@@ -419,7 +607,31 @@ export function init() {
 
   $('#worktree-cancel').addEventListener('click', closeNewWorktreeModal);
   for (const b of document.querySelectorAll('[data-wt-mode]')) b.addEventListener('click', () => setWorktreeMode(b.dataset.wtMode));
-  $('#worktree-existing').addEventListener('change', syncExistingHint);
+  const branchInput = $('#worktree-existing');
+  branchInput.addEventListener('focus', () => { if (!branchListOpen()) openBranchList(); });
+  branchInput.addEventListener('click', () => { if (!branchListOpen()) openBranchList(); });
+  branchInput.addEventListener('input', () => {
+    // Editing the text un-picks the branch until another one is chosen.
+    if (combo.picked && branchInput.value !== combo.picked) {
+      combo.picked = '';
+      syncExistingHint();
+      $('#worktree-target-hint').textContent = DEFAULT_TARGET_HINT;
+    }
+    combo.active = -1;
+    if (!branchListOpen()) openBranchList(); else renderBranchList();
+  });
+  branchInput.addEventListener('keydown', onBranchKeydown);
+  branchInput.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement !== branchInput) closeBranchList();
+  }, 0));
+  // mousedown, not click: the list sits inside the field's <label>, and keeping
+  // focus in the box stops the blur from closing the list under the pointer.
+  $('#worktree-existing-list').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const opt = e.target.closest('[data-index]');
+    if (opt) pickBranch(combo.matches[Number(opt.dataset.index)]);
+  });
+  $('#worktree-existing-list').addEventListener('click', (e) => e.preventDefault());
   $('#worktree-fetch').addEventListener('click', () => { if (creatingFor) loadCandidates(creatingFor, true); });
   $('#worktree-create').addEventListener('click', createWorktree);
   $('#modal-worktree').addEventListener('keydown', (e) => {

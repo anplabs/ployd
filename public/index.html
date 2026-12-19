@@ -212,14 +212,17 @@
       <div id="worktree-existing-fields" class="hidden">
         <label>Branch
           <span class="worktree-existing-row">
-            <select id="worktree-existing"></select>
+            <span class="branch-combo">
+              <input id="worktree-existing" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="worktree-existing-list" placeholder="Type to search branches" autocomplete="off" spellcheck="false" />
+              <span id="worktree-existing-list" class="branch-combo-list hidden" role="listbox" aria-label="Branches"></span>
+            </span>
             <button type="button" class="btn ghost" id="worktree-fetch" title="Fetch branches from origin"><span class="i" data-icon="refresh-cw"></span>Fetch</button>
           </span>
           <span class="field-hint" id="worktree-existing-hint">A branch you already work on, here or on origin.</span>
         </label>
         <label>Pull request into
           <select id="worktree-target"></select>
-          <span class="field-hint">Where the worktree's pull request goes. An open PR on this branch shows up as it is.</span>
+          <span class="field-hint" id="worktree-target-hint">Where the worktree's pull request goes. When the branch already has an open PR, its base is picked for you.</span>
         </label>
       </div>
       <label>Name <span class="field-hint">— optional, defaults to the branch</span>

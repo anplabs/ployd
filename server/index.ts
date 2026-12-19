@@ -1038,6 +1038,21 @@ app.get('/api/repos/:id/worktree-branches', async (req: Request, res: Response) 
   });
 });
 
+// The open pull request of an existing branch, if any, and the branch it merges
+// into — so the New Worktree dialog can preselect "Pull request into". The name
+// goes to `gh` as an argv value (no shell); a leading dash or a control
+// character is refused so it can't read as a flag.
+app.get('/api/repos/:id/branch-pr', async (req: Request, res: Response) => {
+  const repo = getRepo(req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  const branch = String(req.query.branch || '').trim();
+  // eslint-disable-next-line no-control-regex
+  if (!branch || branch.length > 250 || branch.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(branch)) {
+    return err(res, 400, 'Invalid branch name');
+  }
+  res.json({ pr: await github.openPrForBranch(repo.path, branch) });
+});
+
 // Create a worktree workspace: a new branch cut from `base` (or HEAD), or an
 // existing branch checked out in its own worktree.
 app.post('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
