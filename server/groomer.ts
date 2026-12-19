@@ -39,6 +39,10 @@ export interface GroomSpec {
   prompt: string;
   ready: boolean;
   complexity: 'simple' | 'standard' | 'complex';
+  // 0-based index of an EARLIER spec in the same list whose changes this one
+  // builds on, or null when it stands alone. The spawned task is stacked on
+  // that task (task.stackedOn): it waits for it and is cut from its branch.
+  stackedOn: number | null;
 }
 
 // One clarifying question the grooming session asks back when the idea is too
@@ -74,9 +78,14 @@ function metaPrompt(idea: unknown, memory?: string): string {
     '   do NOT guess. Ask the developer to clarify first (see "Asking to clarify" below). Prefer asking',
     '   a few sharp questions up front over shipping a confidently wrong spec.',
     '3. Once the intent is clear, decide how many tasks the idea really is. Prefer ONE task; split it only',
-    '   when the idea clearly contains independent pieces of work that should be built and reviewed',
-    "   separately (they must not depend on each other's uncommitted changes). Never pad the list — a",
-    '   single well-scoped task beats an artificial breakdown.',
+    '   when the idea clearly contains pieces of work that should be built and reviewed separately. Never',
+    '   pad the list — a single well-scoped task beats an artificial breakdown. When you do split, decide',
+    '   for each task whether it needs the code of an earlier task in the list (it calls, extends, or',
+    '   builds on what that task adds). If it does, STACK it on that task (see "stackedOn" below): Ployd',
+    "   then runs it only after that task finishes, on a branch cut from that task's branch, and its pull",
+    "   request targets that branch. Tasks that don't need each other's code stay independent so they can",
+    '   run in parallel. Order the list so every task comes after the task it is stacked on, and write a',
+    '   stacked prompt assuming the earlier task is already done (say what it relies on from it).',
     '4. Write each task prompt in clear markdown: what to build, where in the codebase it likely lives,',
     '   the constraints/conventions to respect, and how to verify it (tests, lint). Keep it focused and',
     '   free of gold-plating.',
@@ -127,11 +136,14 @@ function metaPrompt(idea: unknown, memory?: string): string {
     '    "complex" only for genuinely hard problems (tricky concurrency, cross-cutting architecture,',
     '    ambiguous tradeoffs needing strong judgment). Most tasks are "standard" — reserve "complex" for',
     '    when it is truly warranted.',
+    '  - "stackedOn": the 1-based position in this list of the EARLIER task whose changes this task builds',
+    '    on, or null when the task stands on its own. A task can be stacked on one task only; a chain',
+    '    (2 on 1, 3 on 2) is fine. Never point at a later task or at itself.',
     '',
     'Emit exactly ONE JSON object this turn — either the "questions" shape or the "tasks" shape — between',
     'these markers:',
     SPEC_START,
-    '{ "tasks": [ { "title": "…", "prompt": "…", "ready": true, "complexity": "standard" } ] }',
+    '{ "tasks": [ { "title": "…", "prompt": "…", "ready": true, "complexity": "standard", "stackedOn": null } ] }',
     SPEC_END,
   );
   return lines.join('\n');
@@ -177,7 +189,8 @@ function parseSpecObject(text: unknown): Record<string, unknown> | null {
   return sentinels.parseObject(text, SPEC_START, SPEC_END);
 }
 
-// Normalize one raw spec entry; null when it has no usable prompt.
+// Normalize one raw spec entry; null when it has no usable prompt. `stackedOn`
+// is kept as the session wrote it (1-based) here and resolved by parseResult.
 function normalizeSpec(obj: unknown): GroomSpec | null {
   if (!obj || typeof obj !== 'object') return null;
   const rec = obj as Record<string, unknown>;
@@ -185,7 +198,9 @@ function normalizeSpec(obj: unknown): GroomSpec | null {
   if (!prompt) return null;
   const title = typeof rec.title === 'string' ? rec.title.trim() : '';
   const complexity = rec.complexity === 'simple' || rec.complexity === 'complex' ? rec.complexity : 'standard';
-  return { title, prompt, ready: rec.ready === true, complexity };
+  const at = Number(rec.stackedOn);
+  const stackedOn = rec.stackedOn != null && Number.isInteger(at) ? at : null;
+  return { title, prompt, ready: rec.ready === true, complexity, stackedOn };
 }
 
 // Normalize one raw question entry; null when it has no usable question text.
@@ -222,7 +237,21 @@ function parseResult(text: unknown): GroomSpec[] | null {
   const obj = parseSpecObject(text);
   if (!obj) return null;
   const raw = Array.isArray(obj.tasks) ? obj.tasks : [obj];
-  const specs = raw.map(normalizeSpec).filter((s: GroomSpec | null): s is GroomSpec => !!s);
+  // `stackedOn` counts positions in the raw list (1-based); an entry dropped
+  // here shifts them, so map raw positions to kept ones before resolving.
+  const kept = new Map<number, number>();
+  const specs: GroomSpec[] = [];
+  raw.forEach((entry: unknown, i: number) => {
+    const spec = normalizeSpec(entry);
+    if (!spec) return;
+    kept.set(i + 1, specs.length);
+    specs.push(spec);
+  });
+  // Only a link to an earlier, kept task survives, which also rules out cycles.
+  specs.forEach((spec, i) => {
+    const parent = spec.stackedOn == null ? undefined : kept.get(spec.stackedOn);
+    spec.stackedOn = parent !== undefined && parent < i ? parent : null;
+  });
   return specs.length ? specs : null;
 }
 

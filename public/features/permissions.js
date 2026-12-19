@@ -142,6 +142,13 @@ function taskCoreActions(t) {
     }
     actions.push({ id: 'edit', label: 'Edit', icon: 'pencil', cls: 'ghost',
       run: () => { openTaskModal(t); } });
+    // Stacked on another card (a groomed series) and not cut yet: it waits for
+    // that card. Unstacking lets it run on its own branch from the usual base.
+    if (t.stackedOn && !t.worktreePath) {
+      actions.push({ id: 'unstack', label: 'Unstack', icon: 'layers', cls: 'ghost',
+        title: 'Stop waiting for the card this one is stacked on, and cut it from the usual base instead',
+        run: () => api('PATCH', `/api/tasks/${t.id}`, { stackedOn: null }) });
+    }
     actions.push({ id: 'archive', label: 'Archive', cls: 'ghost',
       run: async () => {
         await api('POST', `/api/tasks/${t.id}/archive`);

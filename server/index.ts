@@ -445,6 +445,10 @@ function createGrooming(repo: Repo, idea: string, body: Record<string, unknown>,
 function spawnGroomedTasks(grooming: Grooming, specs: GroomSpec[]): string[] {
   const ids: string[] = [];
   for (const spec of specs) {
+    // A spec that builds on an earlier one is stacked on that task: it waits
+    // for it and is cut from its branch (worktrees.prepareCheckout). Specs come
+    // in order, so the earlier task already has its id.
+    const stackedOn = spec.stackedOn != null ? ids[spec.stackedOn] || null : null;
     const status =
       grooming.target === 'ready' ? 'ready'
       : grooming.target === 'auto' && spec.ready ? 'ready'
@@ -476,6 +480,7 @@ function spawnGroomedTasks(grooming: Grooming, specs: GroomSpec[]): string[] {
       branchName: specs.length === 1 ? grooming.branchName : null,
       baseBranch: null,
       branch: null,
+      stackedOn,
       // Suggested per the task's own judged complexity, in this agent's own
       // model vocabulary — not simply copied from whichever model ran the
       // grooming session (see server/models.ts).
@@ -2056,6 +2061,22 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
       try { wt = worktrees.resolveInput(task.repoId, req.body.worktreeId, task.worktreeId); } catch (e) { return errFrom(res, e, 400); }
       if (worktrees.sharesWorktree(task)) task.worktreePath = null;
       task.worktreeId = wt ? wt.id : null;
+    }
+  }
+  // Stack the card on another card of the same repo, or unstack it (null). Only
+  // until its checkout exists: after that its branch is cut and baseBranch rules.
+  if ('stackedOn' in req.body && !task.worktreePath) {
+    const raw = req.body.stackedOn;
+    if (raw === null || raw === '') {
+      task.stackedOn = null;
+    } else {
+      const parent = getTask(String(raw));
+      if (!parent || parent.repoId !== task.repoId) return err(res, 400, 'stackedOn must name a task of the same repo');
+      // Walking up from the new parent must never reach this card.
+      for (let t: Task | undefined = parent, hops = 0; t && hops < 1000; t = t.stackedOn ? getTask(t.stackedOn) : undefined, hops++) {
+        if (t.id === task.id) return err(res, 400, 'A task cannot be stacked on itself or on a task stacked on it');
+      }
+      task.stackedOn = parent.id;
     }
   }
   const allowed = ['title', 'prompt', 'agent', 'model', 'permissionMode', 'allowedTools', 'promptPermissions', 'useWorktree', 'branchName', 'baseBranch', 'status', 'addons', 'prDraft', 'autoCodeReview', 'personas', 'autoPersona'] as const;

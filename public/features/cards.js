@@ -54,6 +54,12 @@ function renderCard(t) {
   if (stacked) {
     chips.push(`<span class="chip worktree-chip" title="Stacked: cut from ${esc(t.baseBranch)}; its PR targets ${esc(t.baseBranch)}">${icon('layers')} on ${esc(t.baseBranch)}</span>`);
   }
+  // Stacked on another card and not cut yet: it waits for that card, then
+  // starts from its branch (server/worktrees.ts stackWaitReason).
+  const stackParent = t.stackedOn && !t.worktreePath ? state.tasks.get(t.stackedOn) : null;
+  if (stackParent) {
+    chips.push(`<span class="chip worktree-chip" title="Stacked on &quot;${esc(stackParent.title)}&quot;: runs after it finishes, on a branch cut from its branch. Its PR targets that branch.">${icon('layers')} after ${esc(stackParent.title.length > 28 ? stackParent.title.slice(0, 27) + '…' : stackParent.title)}</span>`);
+  }
   if (t.useWorktree) chips.push(`<span class="chip worktree" title="${esc(t.worktreePath || 'worktree on dispatch')}">${icon('git-branch')} ${esc(t.branch || t.branchName || 'worktree')}</span>`);
   // Once a branch exists, prefer its live PR status (color-coded by
   // open/draft/merged/closed via prChipHtml) over the static "will open a

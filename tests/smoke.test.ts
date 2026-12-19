@@ -1493,18 +1493,18 @@ test('groomer: parseResult recovers task specs from the session output', () => {
     '] }' +
     `\n${groomer.SPEC_END}\nthanks!`;
   assert.deepStrictEqual(groomer.parseResult(sentinel), [
-    { title: 'Add bulk archive', prompt: 'Add a button that archives all Done tasks.', ready: true, complexity: 'simple' },
-    { title: 'Add undo', prompt: 'Let the user undo the bulk archive.', ready: false, complexity: 'complex' },
+    { title: 'Add bulk archive', prompt: 'Add a button that archives all Done tasks.', ready: true, complexity: 'simple', stackedOn: null },
+    { title: 'Add undo', prompt: 'Let the user undo the bulk archive.', ready: false, complexity: 'complex', stackedOn: null },
   ]);
 
   // Legacy single-object shape still parses as one task; a missing/invalid
   // complexity defaults to 'standard'.
   const single = `${groomer.SPEC_START}{ "title": "T", "prompt": "P", "complexity": "bogus" }${groomer.SPEC_END}`;
-  assert.deepStrictEqual(groomer.parseResult(single), [{ title: 'T', prompt: 'P', ready: false, complexity: 'standard' }]);
+  assert.deepStrictEqual(groomer.parseResult(single), [{ title: 'T', prompt: 'P', ready: false, complexity: 'standard', stackedOn: null }]);
 
   // Fallback: a ```json fenced block when the markers are missing.
   const fenced = 'blah\n```json\n{"tasks":[{"title":"T","prompt":"P","ready":true}]}\n```\n';
-  assert.deepStrictEqual(groomer.parseResult(fenced), [{ title: 'T', prompt: 'P', ready: true, complexity: 'standard' }]);
+  assert.deepStrictEqual(groomer.parseResult(fenced), [{ title: 'T', prompt: 'P', ready: true, complexity: 'standard', stackedOn: null }]);
 
   // No usable prompt → null (never a partial/empty spec).
   assert.strictEqual(groomer.parseResult('no spec here at all'), null);
@@ -1512,6 +1512,33 @@ test('groomer: parseResult recovers task specs from the session output', () => {
     'a spec without any prompt is rejected');
   assert.strictEqual(groomer.parseResult(''), null);
   assert.strictEqual(groomer.parseResult(undefined), null);
+});
+
+test('groomer: stackedOn links a spec to an earlier one, and only an earlier one', () => {
+  const groomer = require('../server/groomer');
+  const wrap = (tasks: unknown[]): string => `${groomer.SPEC_START}${JSON.stringify({ tasks })}${groomer.SPEC_END}`;
+  const specs = groomer.parseResult(wrap([
+    { title: 'API', prompt: 'add the endpoint', stackedOn: null },
+    { title: 'UI', prompt: 'call the endpoint', stackedOn: 1 },
+    { title: 'Docs', prompt: 'document both', stackedOn: 2 },
+    { title: 'Bad', prompt: 'points forward', stackedOn: 5 },
+    { title: 'Self', prompt: 'points at itself', stackedOn: 5 },
+  ]));
+  assert.deepStrictEqual(specs.map((s: { stackedOn: number | null }) => s.stackedOn), [null, 0, 1, null, null],
+    '1-based positions become 0-based indexes; forward and self links are dropped');
+
+  // A dropped entry (no prompt) shifts positions: links still resolve to the
+  // task the session meant, and a link to the dropped one is cleared.
+  const shifted = groomer.parseResult(wrap([
+    { title: 'Junk' },
+    { title: 'A', prompt: 'a' },
+    { title: 'B', prompt: 'b', stackedOn: 2 },
+    { title: 'C', prompt: 'c', stackedOn: 1 },
+  ]));
+  assert.deepStrictEqual(shifted.map((s: { title: string; stackedOn: number | null }) => [s.title, s.stackedOn]),
+    [['A', null], ['B', 0], ['C', null]]);
+
+  assert.match(groomer.metaPrompt('idea'), /stackedOn/, 'the meta-prompt asks for the stacking field');
 });
 
 test('models: suggestModel maps complexity to a model within the given backend only', () => {
