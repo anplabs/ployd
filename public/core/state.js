@@ -100,7 +100,7 @@ const isElectron = !!(window.ployd && window.ployd.isElectron);
 const COLUMNS = [
   { key: 'backlog', label: 'Backlog', dot: '#94897a' },
   { key: 'ready', label: 'Ready', dot: '#5b8cbe' },
-  { key: 'running', label: 'Running', dot: '#d97757' },
+  { key: 'running', label: 'Running', dot: 'var(--accent)' },
   { key: 'code_review', label: 'Code Review', dot: '#3f9d97' },
   { key: 'validation', label: 'Validation', dot: '#8a78d6' },
   { key: 'done', label: 'Done', dot: '#5aa873' },

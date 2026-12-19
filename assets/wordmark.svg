@@ -1,0 +1,27 @@
+<svg width="1046" height="266" viewBox="0 -14 1046 266" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ployd">
+  <!--
+    Full lockup: the symbol + the "ployd" wordmark. The wordmark is drawn, not
+    typeset — a rounded geometric lowercase built from one stroke weight
+    (stems + perfect-circle bowls), so it needs no font file and renders the
+    same everywhere. Cream #F5F1E8 on the brand background #101119.
+    public/index.html inlines the same paths with fill/stroke = currentColor.
+  -->
+  <g stroke="#91EF5B" stroke-width="22" stroke-linejoin="round" fill="none">
+    <path d="M60 31 H108 C125 31 135 38 145 50 L175 88 C186 102 198 108 216 108"/>
+    <path d="M60 119 H216"/>
+    <path d="M60 207 H108 C125 207 135 200 145 188 L175 150 C186 136 198 130 216 130"/>
+  </g>
+  <g fill="#91EF5B">
+    <rect x="0" y="0" width="62" height="62" rx="15"/>
+    <rect x="0" y="88" width="62" height="62" rx="15"/>
+    <rect x="0" y="176" width="62" height="62" rx="15"/>
+    <rect x="214" y="82" width="72" height="74" rx="17"/>
+  </g>
+  <g transform="translate(352 49) scale(1.4)" stroke="#F5F1E8" stroke-width="25" fill="none">
+    <path d="M12 0 V144"/><circle cx="50" cy="50" r="38"/>
+    <path d="M130 -44 V100"/>
+    <circle cx="210" cy="50" r="38"/>
+    <path d="M290 0 V50 A38 38 0 0 0 366 50"/><path d="M366 0 V96 C366 120 350 132 328 132 C314 132 304 128 296 122"/>
+    <circle cx="446" cy="50" r="38"/><path d="M484 -44 V100"/>
+  </g>
+</svg>

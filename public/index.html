@@ -31,7 +31,7 @@
         if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
         // The resolved scheme and the color theme, mirroring applyTheme() /
         // applyPalette() in features/theme.js. An unknown palette value just
-        // matches no CSS block and renders as Paper; theme.js cleans it up.
+        // matches no CSS block and renders as the brand default; theme.js cleans it up.
         var dark = t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.setAttribute('data-scheme', dark ? 'dark' : 'light');
         var p = localStorage.getItem('ployd.palette');
@@ -45,7 +45,10 @@
     <div class="brand">
       <img class="brand-icon" src="logo.png" alt="Ployd" width="36" height="36" />
       <div>
-        <h1>Ployd</h1>
+        <!-- The lowercase wordmark, drawn (same paths as assets/wordmark.svg) so it
+             needs no font and takes the theme's text color. -->
+        <h1><svg class="wordmark" viewBox="0 -44 496 188" fill="none" stroke="currentColor" stroke-width="25"
+             role="img" aria-label="Ployd"><path d="M12 0 V144"/><circle cx="50" cy="50" r="38"/><path d="M130 -44 V100"/><circle cx="210" cy="50" r="38"/><path d="M290 0 V50 A38 38 0 0 0 366 50"/><path d="M366 0 V96 C366 120 350 132 328 132 C314 132 304 128 296 122"/><circle cx="446" cy="50" r="38"/><path d="M484 -44 V100"/></svg></h1>
         <span class="tagline">your local coding-agent orchestrator</span>
       </div>
     </div>
@@ -967,6 +970,7 @@
                   </div>
                   <div class="settings-row-control">
                     <select id="setting-palette">
+                      <option value="ployd">Ployd</option>
                       <option value="paper">Paper</option>
                       <option value="graphite">Graphite</option>
                       <option value="nord">Nord</option>

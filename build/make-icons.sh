@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Regenerate every app icon from the vector masters (assets/logo.svg, the app
-# icon; assets/tray.svg, the menu-bar glyph). macOS-only: uses headless Chrome
+# Regenerate every brand raster from the vector masters (assets/logo.svg, the
+# app icon; assets/tray.svg, the menu-bar glyph; docs/hero.html, the README
+# banner). assets/mark.svg and assets/wordmark.svg are vector-only (see
+# docs/BRAND.md). macOS-only: uses headless Chrome
 # to rasterize (it preserves transparency — qlmanage/sips bake an opaque
 # background, which would white-out the rounded-icon corners and turn the tray
 # template into a solid block), plus sips + iconutil for resizing. Run whenever a
@@ -68,4 +70,12 @@ fi
 # 4) In-app UI logo, served static from public/ (favicon + header brand mark).
 sips -s format png -z 256 256 "$SRC" --out public/logo.png >/dev/null
 
-echo "Icons regenerated from $SVG + $TRAY_SVG"
+# 5) README banner: docs/hero.html at 1280x640, rendered @2x → 2560x1280.
+if [ -f docs/hero.html ]; then
+  "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
+    --force-device-scale-factor=2 --allow-file-access-from-files \
+    --window-size=1280,640 --screenshot="$(pwd)/docs/hero.png" \
+    "file://$(pwd)/docs/hero.html" >/dev/null 2>&1
+fi
+
+echo "Icons regenerated from $SVG + $TRAY_SVG (+ docs/hero.png)"

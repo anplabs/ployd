@@ -1,0 +1,15 @@
+<svg width="572" height="476" viewBox="0 0 286 238" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ployd">
+  <!-- The Ployd symbol alone, no plate: three agent execution paths converging
+       into one orchestrator. Lime #91EF5B on any dark surface. See docs/BRAND.md. -->
+  <g stroke="#91EF5B" stroke-width="22" stroke-linejoin="round" fill="none">
+    <path d="M60 31 H108 C125 31 135 38 145 50 L175 88 C186 102 198 108 216 108"/>
+    <path d="M60 119 H216"/>
+    <path d="M60 207 H108 C125 207 135 200 145 188 L175 150 C186 136 198 130 216 130"/>
+  </g>
+  <g fill="#91EF5B">
+    <rect x="0" y="0" width="62" height="62" rx="15"/>
+    <rect x="0" y="88" width="62" height="62" rx="15"/>
+    <rect x="0" y="176" width="62" height="62" rx="15"/>
+    <rect x="214" y="82" width="72" height="74" rx="17"/>
+  </g>
+</svg>

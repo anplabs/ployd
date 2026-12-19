@@ -2,7 +2,7 @@
 
 <img src="docs/hero.png" alt="Ployd — your local coding-agent orchestrator" width="820">
 
-# 🧞 Ployd
+# Ployd
 
 **Run many coding-agent sessions in parallel — from one calm Kanban board.**
 
@@ -12,7 +12,7 @@ Pick your backend per task — **Claude Code**, **OpenAI Codex** or **xAI Grok**
 entirely on
 your machine and drives your existing **subscription** login — never an API key.
 
-[![Release](https://img.shields.io/github/v/release/anplabs/ployd?label=download&color=orange)](https://github.com/anplabs/ployd/releases/latest)
+[![Release](https://img.shields.io/github/v/release/anplabs/ployd?label=download&color=91EF5B)](https://github.com/anplabs/ployd/releases/latest)
 [![CI](https://github.com/anplabs/ployd/actions/workflows/ci.yml/badge.svg)](https://github.com/anplabs/ployd/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 ![Platform: macOS · Windows](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows-lightgrey)
