@@ -17,6 +17,7 @@ import { db } from './store';
 import { broadcast } from './bus';
 import * as runner from './runner';
 import * as github from './github';
+import * as prThreads from './pr-threads';
 import type { PrInfo, Task } from './types';
 
 const SWEEP_INTERVAL_MS = 60_000;
@@ -40,6 +41,9 @@ async function sweep(): Promise<void> {
   const tasks = candidates();
   for (const task of tasks) {
     const { pr, reason } = await github.prForTask(task);
+    // GitHub plugin: the unresolved review-thread count rides this same
+    // lookup (a no-op while the plugin isn't installed; server/pr-threads.ts).
+    await prThreads.note(task, pr);
     const fp = fingerprint(pr, reason);
     if (lastSeen.get(task.id) === fp) continue;
     lastSeen.set(task.id, fp);
@@ -49,6 +53,7 @@ async function sweep(): Promise<void> {
   // deleted) so this map doesn't grow unbounded over a long-running app.
   const stillEligible = new Set(tasks.map((t) => t.id));
   for (const id of lastSeen.keys()) if (!stillEligible.has(id)) lastSeen.delete(id);
+  prThreads.prune(stillEligible);
 }
 
 function start(): void {

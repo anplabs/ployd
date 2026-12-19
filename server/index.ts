@@ -34,6 +34,8 @@ import * as plugins from './plugins';
 import * as autonomous from './autonomous';
 import * as conflicts from './conflicts';
 import * as prRefresh from './pr-refresh';
+import * as prThreads from './pr-threads';
+import * as githubReview from './githubReview';
 import * as framing from './framing';
 import * as terminal from './terminal';
 import * as sessionAgents from './sessionAgents';
@@ -599,7 +601,13 @@ app.get('/api/state', (req: Request, res: Response) => {
     // (or reconnects) mid-run immediately shows what's waiting on the user.
     tasks: db.tasks
       .filter((t) => !t.archived)
-      .map((t) => ({ ...t, pendingPermissions: permissions.listForTask(t.id), autoApprovePermissions: permissions.isAutoApprove(t.id) })),
+      .map((t) => ({
+        ...t,
+        pendingPermissions: permissions.listForTask(t.id),
+        autoApprovePermissions: permissions.isAutoApprove(t.id),
+        // GitHub plugin: the last swept unresolved-thread count (in memory only).
+        unresolvedThreads: prThreads.get(t.id),
+      })),
     groomings: db.groomings.filter((g) => !g.archived),
     orchestrations: db.orchestrations.filter((o) => !o.archived),
     settings: publicSettings(),
@@ -2353,6 +2361,93 @@ app.get('/api/tasks/:id/pr', async (req: Request, res: Response) => {
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
   res.json(await github.prForTask(task));
+});
+
+// ---------- GitHub plugin: PR conversations ----------
+// The drawer's "Pull request" section (public/features/pr-review.js). The PR is
+// always resolved here from the task (prForTask), never taken from the client,
+// and a thread is written only when a fresh read of *this* PR lists it — so a
+// route can't be pointed at another PR's thread. Every write is a user's click;
+// agents are never given these routes or `gh` rights to post.
+
+type PrRoute = { task: Task; cwd: string; prNumber: number };
+
+const GH_REASONS: Record<string, string> = {
+  'gh-missing': 'GitHub CLI (gh) not found on PATH',
+  'not-authed': 'Not logged in to GitHub. Run `gh auth login`',
+  'not-github': "This checkout's remote isn't a GitHub repository",
+};
+
+// Common front half: plugin gate, task lookup, PR resolution. Answers the
+// request itself (and returns null) when it can't go on.
+async function prRoute(req: Request, res: Response): Promise<PrRoute | null> {
+  if (!pluginInstalled('github')) { err(res, 400, 'Install the GitHub plugin first'); return null; }
+  const task = getTask(req.params.id);
+  if (!task) { err(res, 404, 'Task not found'); return null; }
+  const { pr, reason } = await github.prForTask(task);
+  if (!pr) {
+    if (req.method === 'GET') res.json({ reason: reason || 'no-pr' });
+    else if (!reason || reason === 'no-pr' || reason === 'no-branch') err(res, 409, 'This task has no pull request');
+    else err(res, 502, GH_REASONS[reason] || 'Could not look up the pull request');
+    return null;
+  }
+  const cwd = task.worktreePath || task.repoPath;
+  return { task, cwd, prNumber: pr.number };
+}
+
+app.get('/api/tasks/:id/pr/conversation', async (req: Request, res: Response) => {
+  const ctx = await prRoute(req, res);
+  if (!ctx) return;
+  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  if (githubReview.isFailure(conv)) return res.json({ reason: conv.reason, message: conv.message });
+  res.json(githubReview.withPrompts(conv));
+});
+
+// A thread write: validate the id, then check it against a fresh read of this
+// task's PR before touching it.
+async function threadRoute(
+  req: Request, res: Response,
+  write: (ctx: PrRoute, threadId: string) => Promise<githubReview.WriteResult>,
+): Promise<void> {
+  const threadId = req.params.threadId;
+  if (!githubReview.validThreadId(threadId)) return err(res, 404, 'Thread not found');
+  const ctx = await prRoute(req, res);
+  if (!ctx) return;
+  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  if (githubReview.isFailure(conv)) return err(res, 502, conv.message || 'Could not read the pull request');
+  if (!conv.threads.some((t) => t.id === threadId)) return err(res, 404, 'Thread not found on this pull request');
+  const result = await write(ctx, threadId);
+  if (!result.ok) return err(res, 502, result.message || 'GitHub refused the change');
+  await prThreads.refreshNow(ctx.task, ctx.prNumber);
+  res.json({ ok: true });
+}
+
+app.post('/api/tasks/:id/pr/threads/:threadId/reply', async (req: Request, res: Response) => {
+  if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
+  const body = req.body && req.body.body;
+  const bad = githubReview.bodyError(body);
+  if (bad) return err(res, 400, bad);
+  await threadRoute(req, res, (ctx, threadId) => githubReview.replyToThread(ctx.cwd, threadId, body));
+});
+
+app.post('/api/tasks/:id/pr/threads/:threadId/resolve', async (req: Request, res: Response) => {
+  await threadRoute(req, res, (ctx, threadId) => githubReview.resolveThread(ctx.cwd, threadId));
+});
+
+app.post('/api/tasks/:id/pr/threads/:threadId/unresolve', async (req: Request, res: Response) => {
+  await threadRoute(req, res, (ctx, threadId) => githubReview.unresolveThread(ctx.cwd, threadId));
+});
+
+app.post('/api/tasks/:id/pr/comments', async (req: Request, res: Response) => {
+  if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
+  const body = req.body && req.body.body;
+  const bad = githubReview.bodyError(body);
+  if (bad) return err(res, 400, bad);
+  const ctx = await prRoute(req, res);
+  if (!ctx) return;
+  const result = await githubReview.commentOnPr(ctx.cwd, ctx.prNumber, body);
+  if (!result.ok) return err(res, 502, result.message || 'Could not post the comment');
+  res.json({ ok: true });
 });
 
 // Merge the task's open PR via `gh pr merge`. Used by the "Move to Done" flow so

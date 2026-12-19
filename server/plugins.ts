@@ -65,6 +65,14 @@ const PLUGINS: PluginInfo[] = [
     icon: 'folder',
     requiresApiKey: false,
   },
+  {
+    id: 'github',
+    name: 'GitHub',
+    description:
+      'Read a card’s pull request conversation in its drawer: review threads, comments and reviews. Reply, resolve, or hand a comment to an agent (resume the card, or spawn a new one). A background check counts unresolved threads on the card and puts it under "Needs you". Uses your existing `gh auth login`; agents never post or resolve on their own.',
+    icon: 'github',
+    requiresApiKey: false,
+  },
 ];
 
 const byId = new Map(PLUGINS.map((p) => [p.id, p]));

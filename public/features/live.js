@@ -12,6 +12,7 @@ import { renderCustomModels, syncCustomModelOptions } from './models.js';
 import { refreshOrchRepoSelect } from './orchestrate.js';
 import { applyPermissionEvent, renderPermissionPrompts } from './permissions.js';
 import { appendEvent } from './pr.js';
+import { applyThreadsEvent, rerenderPrReview } from './pr-review.js';
 import { renderRemoteAccess } from './remote.js';
 import { renderRepoList } from './repos-modal.js';
 import { resourceMonitorOn, syncResourceMonitor } from './resources.js';
@@ -45,6 +46,8 @@ function connectSSE() {
         // The AUTO MODE toggle only shows while the task is live, so re-render
         // the permission box as it starts/stops running.
         renderPermissionPrompts(msg.task.id);
+        // Fix with agent shows only while the card has a session and isn't running.
+        rerenderPrReview(msg.task.id);
       }
       // Keep the open grooming drawer's spawned-task links (their status
       // chips) in sync when one of its tasks changes.
@@ -148,6 +151,11 @@ function connectSSE() {
       const t = state.tasks.get(msg.taskId);
       if (t && state.openTaskId === msg.taskId) renderDrawerHead(t);
       renderBoard(); // update the card's PR chip color too
+    } else if (msg.type === 'pr-threads') {
+      // GitHub plugin: a PR's unresolved review-thread count changed
+      // (server/pr-threads.ts). Feeds the card chip and the sidebar's Needs you.
+      applyThreadsEvent(msg);
+      renderBoard();
     }
   };
   es.onerror = () => {

@@ -3,6 +3,7 @@ import { agentBadge, esc, relativeTime } from '../core/api.js';
 import { $, icon, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, state } from '../core/state.js';
 import { openContextMenu } from './context-menu.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
+import { unresolvedLabel, unresolvedThreads } from './pr-review.js';
 import { openReposModal } from './repos-modal.js';
 import { openTaskModalWith } from './task-modal.js';
 import { activeTabKey } from './tabs.js';
@@ -121,7 +122,11 @@ const repoName = (repoId) => state.repos.find((r) => r.id === repoId)?.name || '
 function taskAgent(t) {
   const asks = pendingPermissions(t.id).length;
   let st = null, label = '';
+  // GitHub plugin: review comments waiting on an answer keep a validated card
+  // here until the count drops to 0; opening the card doesn't clear it.
+  const threads = t.status === 'validation' ? unresolvedThreads(t.id) : 0;
   if (asks) { st = 'needs'; label = `${asks} approval${asks === 1 ? '' : 's'}`; }
+  else if (threads) { st = 'needs'; label = unresolvedLabel(threads); }
   else if (t.status === 'running') { st = 'working'; label = 'running'; }
   else if (t.status === 'code_review') { st = 'working'; label = 'code review'; }
   else if (t.status === 'failed' && isUnseen(t)) { st = 'done'; label = 'failed'; }
@@ -319,6 +324,7 @@ const sidebarWorktreeCollapsed = new Set();
 // The rail's glyph for one card in a worktree tree.
 function cardGlyph(t) {
   if (pendingPermissions(t.id).length) return glyph('needs');
+  if (t.status === 'validation' && unresolvedThreads(t.id)) return glyph('needs');
   if (t.status === 'running' || t.status === 'code_review') return glyph('working');
   if (t.status === 'validation' || t.status === 'failed') return glyph('done', t.status === 'failed');
   return glyph(null);

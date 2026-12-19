@@ -22,20 +22,36 @@ const PR_JSON_FIELDS = 'number,url,state,title,isDraft,updatedAt';
 // expects exactly these. statusCheckRollup is the flattened list of CI check runs.
 const PR_CHECK_FIELDS = 'state,isDraft,mergeable,mergeStateStatus,statusCheckRollup';
 
-interface GhResult {
+export interface GhResult {
   err: ExecFileException | null;
   stdout: string;
   stderr: string;
 }
 
+export type GhRunner = (cwd: string | undefined, args: string[], input?: string) => Promise<GhResult>;
+
 // Run `gh` with an argument array (never a shell string) in the given cwd.
 // Resolves — never rejects — with the raw outcome so callers can classify it.
-function gh(cwd: string | undefined, args: string[]): Promise<GhResult> {
-  return new Promise((resolve) => {
-    execFile('gh', args, { cwd, timeout: GH_TIMEOUT_MS }, (err, stdout, stderr) => {
-      resolve({ err, stdout: stdout || '', stderr: stderr || '' });
-    });
+// `input`, when given, is written to the child's stdin (e.g. `--body-file -`).
+const execGh: GhRunner = (cwd, args, input) => new Promise((resolve) => {
+  const child = execFile('gh', args, { cwd, timeout: GH_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    resolve({ err, stdout: stdout || '', stderr: stderr || '' });
   });
+  if (child.stdin) {
+    child.stdin.on('error', () => { /* the exit callback reports the failure */ });
+    child.stdin.end(input ?? '');
+  }
+});
+
+let runGh: GhRunner = execGh;
+
+function gh(cwd: string | undefined, args: string[], input?: string): Promise<GhResult> {
+  return runGh(cwd, args, input);
+}
+
+// Test-only: swap the `gh` process for a stub (null restores the real one).
+function _setGhRunner(fn: GhRunner | null): void {
+  runGh = fn || execGh;
 }
 
 // Best-effort mapping of a failed `gh` invocation to a typed reason.
@@ -310,6 +326,9 @@ async function prCheckForTask(task: Partial<Task>): Promise<PrCheck> {
 }
 
 export {
+  gh,
+  classifyError,
+  _setGhRunner,
   prForTask,
   openPrForBranch,
   parseOpenPrBase,

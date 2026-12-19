@@ -15,6 +15,7 @@ import { syncCustomModelOptions } from './features/models.js';
 import { syncResourceMonitor } from './features/resources.js';
 import { renderHome } from './features/home.js';
 import { renderPluginState } from './features/settings.js';
+import { seedThreadCounts } from './features/pr-review.js';
 import { restoreActiveTab } from './features/tabs.js';
 import { loadTerminalSessions } from './features/terminal.js';
 import { initLayout, initTheme } from './features/theme.js';
@@ -60,6 +61,7 @@ import { init as initShortcuts } from './features/shortcuts.js';
 import { init as initElectron } from './features/electron.js';
 import { init as initDrawerClose } from './features/drawer-close.js';
 import { init as initDeeplinks } from './features/deeplinks.js';
+import { init as initPrReview } from './features/pr-review.js';
 
 
 // ---------- boot ----------
@@ -80,6 +82,8 @@ async function boot() {
       delete t.pendingPermissions;
       delete t.autoApprovePermissions;
     }
+    // GitHub plugin: the swept unresolved-thread counts (also transient).
+    seedThreadCounts(tasks);
     if (settings) state.settings = settings;
     syncCustomModelOptions();
     syncResourceMonitor();
@@ -181,6 +185,7 @@ initShortcuts();
 initElectron();
 initDrawerClose();
 initDeeplinks();
+initPrReview();
 
 
 // Reflect the platform's modifier key in the top-bar shortcut hints.

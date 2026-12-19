@@ -528,6 +528,7 @@ function openTaskModalWith(seed = {}) {
   if (typeof seed.useWorktree === 'boolean') $('#task-worktree').checked = seed.useWorktree;
   if (seed.baseBranch) refreshBaseBranchPicker($('#task-repo').value, $('#task-base-branch'), seed.baseBranch);
   syncWorktreeFields();
+  if (seed.title) $('#task-title').value = seed.title;
   $('#task-prompt').value = seed.prompt || '';
   $('#task-prompt').focus();
 }

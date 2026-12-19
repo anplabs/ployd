@@ -49,6 +49,8 @@ static with **no build step** (see Conventions).
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
 | `server/github.ts` | `gh` CLI integration: read-only lookup of a task's pull request, its merge-safety check, the merge itself, and the `mergeable/<n>` grade label. |
 | `server/reviewer.ts` | Meta-prompt + verdict parser for the **Code Review** stage (see "Code Review" below). |
+| `server/githubReview.ts` | GitHub plugin: a PR's conversation (review threads via `gh api graphql`, conversation comments and review bodies via `gh pr view`), the unresolved-thread count, and the reply / resolve / unresolve / comment writes. Pure parsers, the `threadId`/body validators and the agent prompts live here too. Takes `(cwd, prNumber)`, never a task, so a PR with no card can reuse it (see "GitHub plugin: PR conversations"). |
+| `server/pr-threads.ts` | GitHub plugin: the in-memory unresolved-thread count per Validation task, fed by `pr-refresh.ts`'s sweep and broadcast as `pr-threads` on change. |
 | `server/pr-refresh.ts` | Background sweep that keeps validation-column tasks' PR status current (broadcasts a `pr` bus event on change) so a PR merged/closed outside Ployd shows up without opening the task. |
 | `server/bus.ts` | Server-Sent Events fan-out for the live board + timeline. |
 | `server/addons.ts` | Catalog of opt-in task behaviors (see "Add-ons" below). |
@@ -72,6 +74,7 @@ static with **no build step** (see Conventions).
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash) and the ⌘K "Git: …" commands. |
+| `public/features/pr-review.js` | GitHub plugin: the drawer's "Pull request" section (threads, comments, Reply / Resolve / Fix with agent / Spawn card, the Comment composer), plus the unresolved-thread counts the card chip, list row and sidebar read. |
 | `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
@@ -1222,6 +1225,45 @@ bridge the CLI spawns to *ask the user* about a tool; this one is a long-lived
   lands. See "Reporting back" under "Terminal sessions".
 - To add a tool, append a `TOOL_DEFS` entry (name + JSON `inputSchema`) and a `case`
   in `callTool`; the pure `respond()` handler and the smoke tests cover the protocol.
+
+## GitHub plugin: PR conversations
+
+An **installable plugin** (`github` in `server/plugins.ts`). It brings a card's pull
+request conversation into its drawer and keeps a count of unresolved review threads
+on the card. It uses the user's `gh auth login`. Nothing is stored and no token is used.
+
+- **The click-only rule.** Agents never post to GitHub or resolve threads on their
+  own. Every reply, resolve, unresolve and comment comes from the user's click in the
+  drawer. The prompts this feature hands to an agent (built in
+  `githubReview.threadPrompt` / `commentPrompt`, never in the UI) end with "Do not
+  reply to or resolve the thread on GitHub; the user does that from Ployd." Keep
+  that line, and never give an agent these routes or `gh` rights to post.
+- **Lookup, not proxy.** The routes (`GET /api/tasks/:id/pr/conversation`,
+  `POST …/pr/threads/:threadId/reply|resolve|unresolve`, `POST …/pr/comments`)
+  answer 400 while the plugin is not installed. They resolve the PR on the server
+  (`prForTask`). A client never sends a PR number. A `threadId` must match
+  `^[A-Za-z0-9_=-]+$` **and** appear in a fresh read of this task's PR, or the
+  route answers 404. A body must be a non-empty string of at most 65,536
+  characters, with no control characters other than `\n`, `\r` and `\t`. GraphQL
+  queries are constant strings. Ids and numbers go as `-f`/`-F` argv fields. Text
+  goes as the JSON body on stdin (`--input -`), and `gh pr comment` uses
+  `--body-file -`. Nothing is interpolated into a query.
+- **Agent actions.** **Fix with agent** sends the thread's `prompts.followup` as a
+  follow-up (`POST /api/tasks/:id/dispatch`). It shows only when the card has a
+  session and is not running. **Spawn card** opens New Task prefilled with
+  `prompts.task`, on the PR's head branch. Nothing is created until the user clicks
+  Create. The feature never changes a task's column.
+- **The count.** `server/pr-threads.ts` piggybacks on `pr-refresh.ts`'s 60 s sweep,
+  so it costs one GraphQL call per open PR. It counts unresolved, non-outdated
+  threads, keeps them in memory (`Map`, never `db.json`), broadcasts
+  `{ type: 'pr-threads', taskId, unresolved }` on change (`null` = dropped), and
+  annotates `GET /api/state` tasks with `unresolvedThreads`. An unknown count (gh
+  failed) keeps the last known one, never 0. Without the plugin it makes no `gh`
+  call. A Validation card with a count above 0 shows a chip and sits in the
+  sidebar's **Needs you** until the count reaches 0. Opening the card does not
+  clear it.
+- **Remote text is escaped.** Every body, path, hunk and login is rendered through
+  `esc()` with `white-space: pre-wrap`. There is no markdown renderer on purpose.
 
 ## Grooming: "Brief an Idea"
 

@@ -78,6 +78,11 @@
     shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
     // linear — a rounded square with the concentric-corner motif of the Linear mark
     linear: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M6 14a4 4 0 0 0 4 4"/><path d="M6 10a8 8 0 0 0 8 8"/><path d="M6 6a12 12 0 0 0 12 12"/>',
+    // github — the GitHub plugin (Lucide's mark)
+    github: '<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>',
+    // message-square — PR review comments (the unresolved-thread badge)
+    'message-square': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     // paperclip — used for file attachments on a task
     paperclip: '<path d="M13.234 20.252 21 12.3a4.24 4.24 0 0 0 0-6 4.24 4.24 0 0 0-6 0l-9.5 9.51a2.83 2.83 0 0 0 0 4 2.83 2.83 0 0 0 4 0l8.86-8.85a1.42 1.42 0 0 0 0-2 1.42 1.42 0 0 0-2 0l-7.94 7.94"/>',
     // file / image — attachment thumbnails in the task composer
