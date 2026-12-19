@@ -90,7 +90,7 @@ function renderWorktreeBar() {
   bar.classList.toggle('hidden', !wt || !onBoard);
   if (!wt) { bar.innerHTML = ''; return; }
   const ref = { ...wt, repoId: state.view.repoId };
-  refreshWorktreePr(ref);
+  if (!wt.missing) refreshWorktreePr(ref);
   refreshRepoWorktreesCard(state.view.repoId);
   const live = (state.worktreesByRepo.get(state.view.repoId) || []);
   const info = Array.isArray(live) ? live.find((w) => w.path === wt.path) : null;
@@ -98,6 +98,17 @@ function renderWorktreeBar() {
   const pr = found && found !== 'loading' ? found.pr : null;
   const stack = stackedCards(wt);
   const busy = [...state.tasks.values()].some((t) => t.worktreeId === wt.id && isLive(t));
+  bar.classList.toggle('missing', !!wt.missing);
+  if (wt.missing) {
+    // The checkout was deleted outside Ployd: nothing can run here, so the only
+    // action left is to forget the worktree. Its cards stay on the board.
+    bar.innerHTML = `
+    <span class="worktree-bar-name" title="${esc(wt.path)}">${icon('triangle-alert')}<strong>${esc(wt.name)}</strong></span>
+    <span class="worktree-bar-missing">The checkout no longer exists at <code>${esc(wt.path)}</code>. New tasks, runs, Sync and the PR actions are blocked until you remove it from Ployd.</span>
+    <span class="worktree-bar-spacer"></span>
+    <button class="btn ghost danger btn-collapsible" data-wt-action="remove" ${busy ? 'disabled' : ''} title="${busy ? 'Stop its running cards first' : `Forget this worktree; the branch ${esc(wt.branch)} and its cards stay`}">${icon('trash')}<span class="btn-label">Remove from Ployd</span></button>`;
+    return;
+  }
   bar.innerHTML = `
     <span class="worktree-bar-name" title="${esc(wt.path)}">${icon('git-fork')}<strong>${esc(wt.name)}</strong></span>
     <span class="worktree-bar-branches">
@@ -137,8 +148,8 @@ function openSwitcherMenu(focusFirst) {
   menu.innerHTML = `
     <div class="quick-menu-title">Checkout</div>
     ${item('data-scope=""', 'folder', 'Repo root', 'Every card of this project', !current)}
-    ${repoWorktrees(repoId).map((w) => item(`data-scope="${esc(w.id)}"`, 'git-fork', w.name,
-    `${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''} · ${cards(w.id)} card${cards(w.id) === 1 ? '' : 's'}`, current?.id === w.id)).join('')}
+    ${repoWorktrees(repoId).map((w) => item(`data-scope="${esc(w.id)}"`, w.missing ? 'triangle-alert' : 'git-fork', w.name,
+    `${w.missing ? 'Checkout missing · ' : ''}${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''} · ${cards(w.id)} card${cards(w.id) === 1 ? '' : 's'}`, current?.id === w.id)).join('')}
     <div class="quick-menu-title quick-menu-sep">Worktrees</div>
     <button class="quick-menu-item" role="menuitem" data-scope-new>
       ${icon('plus')}
@@ -312,9 +323,12 @@ async function runAction(action, btn) {
   const repoId = state.view.repoId;
   if (!wt || !repoId) return;
   const base = `/api/repos/${repoId}/worktrees/${wt.id}`;
+  if (action !== 'remove' && wt.missing) { toast(`The checkout of "${wt.name}" no longer exists. Remove the worktree from Ployd.`); return; }
   if (action === 'stack') { openStackedTask(repoId, wt.id, wt.branch); return; }
   if (action === 'remove') {
-    const ask = wt.adopted
+    const ask = wt.missing
+      ? `Remove "${wt.name}" from Ployd?\n${wt.path}\n\nIts checkout is already gone. The branch ${wt.branch} stays. Its cards stay on the board.`
+      : wt.adopted
       ? `Stop using "${wt.name}" in Ployd?\n${wt.path}\n\nPloyd did not create this checkout, so it stays on disk as it is. Its cards stay on the board.`
       : `Remove the worktree "${wt.name}"?\n${wt.path}\n\nThe branch ${wt.branch} stays. Its cards stay on the board.`;
     if (!confirm(ask)) return;

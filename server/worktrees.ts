@@ -59,6 +59,62 @@ export function byPath(repo: Repo, wtPath: string): RepoWorktree | null {
   return list(repo).find((w) => path.normalize(w.path) === target) || null;
 }
 
+// ---------- a checkout deleted outside Ployd ----------
+
+// Every linked worktree has a `.git` file at its root. Without it the folder is
+// gone, or it is no longer a checkout git knows about.
+export function checkoutExists(wt: RepoWorktree): boolean {
+  return fs.existsSync(path.join(wt.path, '.git'));
+}
+
+// Re-reads the disk for one workspace and records the answer on `missing`.
+// Returns true when the flag changed (the caller saves and broadcasts).
+function markMissing(wt: RepoWorktree): boolean {
+  const gone = !checkoutExists(wt);
+  if (gone === !!wt.missing) return false;
+  if (gone) wt.missing = true;
+  else delete wt.missing;
+  return true;
+}
+
+// Checks every workspace of every repo. Saves and broadcasts only on a change,
+// so the board's sidebar and worktree bar catch a checkout deleted by hand.
+export function refreshMissing(): boolean {
+  let changed = false;
+  for (const repo of db.repos) for (const wt of list(repo)) if (markMissing(wt)) changed = true;
+  if (changed) {
+    save();
+    broadcast({ type: 'repos', repos: db.repos });
+  }
+  return changed;
+}
+
+const MISSING_SWEEP_MS = 10_000;
+let missingSweep: NodeJS.Timeout | null = null;
+
+// One check now, then a cheap periodic one (a stat per workspace). unref'd so it
+// never keeps the process alive.
+export function startMissingSweep(): void {
+  refreshMissing();
+  if (missingSweep) return;
+  missingSweep = setInterval(() => { refreshMissing(); }, MISSING_SWEEP_MS);
+  missingSweep.unref();
+}
+
+export function missingMessage(wt: RepoWorktree): string {
+  return `The checkout of the worktree "${wt.name}" no longer exists (${wt.path}). Remove the worktree from Ployd to keep using its cards.`;
+}
+
+// Throws a 409 when the workspace's checkout is gone. Checks the disk now
+// rather than trusting the last sweep, and updates the flag when it was stale.
+export function assertPresent(wt: RepoWorktree): void {
+  if (markMissing(wt)) {
+    save();
+    broadcast({ type: 'repos', repos: db.repos });
+  }
+  if (wt.missing) throw new WorktreeError(409, missingMessage(wt));
+}
+
 // A card that runs inside a workspace checkout it does not own. Pure (no store
 // lookup) so the runner and the cleanup paths can ask it cheaply.
 export function sharesWorktree(task: Pick<Task, 'worktreeId' | 'useWorktree'>): boolean {
@@ -88,11 +144,14 @@ export function mergeStrategyFor(task: Pick<Task, 'repoId' | 'worktreeId'>): Mer
 // ---------- card input ----------
 
 // Validates a `worktreeId` from a request body against the repo. Returns the
-// workspace, null for "none", and throws for an id that names nothing.
-export function resolveInput(repoId: string, raw: unknown): RepoWorktree | null {
+// workspace, null for "none", and throws for an id that names nothing or a
+// workspace whose checkout is gone. `current` is the card's workspace today:
+// keeping a card where it already is never fails, so it can still be edited.
+export function resolveInput(repoId: string, raw: unknown, current?: string | null): RepoWorktree | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const wt = find(repoId, String(raw));
   if (!wt) throw new WorktreeError(400, 'Unknown worktree for this repo');
+  if (wt.id !== current) assertPresent(wt);
   return wt;
 }
 
@@ -103,11 +162,20 @@ export function resolveInput(repoId: string, raw: unknown): RepoWorktree | null 
 // files under each other. `isLive` is passed in so this module stays clear of
 // the runner.
 export function busyReason(task: Task, isLive: (taskId: string) => boolean): string | null {
-  if (!sharesWorktree(task)) return null;
   const wt = forTask(task);
-  if (!wt) return null;
+  if (wt && needsWorkspaceCheckout(task)) {
+    try { assertPresent(wt); } catch (e) { return (e as Error).message; }
+  }
+  if (!sharesWorktree(task) || !wt) return null;
   const other = db.tasks.find((t) => t.id !== task.id && t.worktreeId === wt.id && sharesWorktree(t) && isLive(t.id));
   return other ? `Another card is running in this worktree ("${other.title}"). Wait for it, or stack this card on its own branch.` : null;
+}
+
+// Whether a run of this card needs the workspace checkout itself: a shared card
+// runs in it, and a stacked card not yet dispatched is cut from its branch. A
+// stacked card with its own checkout already in place does not.
+function needsWorkspaceCheckout(task: Task): boolean {
+  return sharesWorktree(task) || (!!task.worktreeId && !!task.useWorktree && !task.worktreePath);
 }
 
 // Puts the card's checkout in place before a run, in one place for every path
@@ -119,8 +187,10 @@ export function busyReason(task: Task, isLive: (taskId: string) => boolean): str
 //     cut from, which Restack needs;
 //   - direct card with a base branch: check that branch out in the repo.
 export async function prepareCheckout(task: Task, slug: string): Promise<void> {
+  const ws = forTask(task);
+  if (ws && needsWorkspaceCheckout(task)) assertPresent(ws);
   if (sharesWorktree(task)) {
-    const wt = forTask(task);
+    const wt = ws;
     if (!wt) throw new Error('This card\'s worktree no longer exists');
     if (task.worktreePath !== wt.path || task.branch !== wt.branch) {
       task.worktreePath = wt.path;
@@ -157,7 +227,12 @@ export async function create(repo: Repo, input: { branch?: unknown; name?: unkno
   const branch = String(input.branch ?? '').trim();
   if (!branch) throw new WorktreeError(400, 'Branch name is required');
   if (!(await git.isValidBranchName(repo.path, branch))) throw new WorktreeError(400, `Not a valid branch name: ${branch}`);
-  if (list(repo).some((w) => w.branch === branch)) throw new WorktreeError(409, `A worktree already works on ${branch}`);
+  const same = list(repo).find((w) => w.branch === branch);
+  if (same) {
+    throw new WorktreeError(409, same.missing
+      ? `The worktree "${same.name}" on ${branch} lost its checkout. Remove it from Ployd first, then open the branch again.`
+      : `A worktree already works on ${branch}`);
+  }
   const base = String(input.base ?? '').trim() || null;
   if (base && !(await git.revParse(repo.path, base))) throw new WorktreeError(400, `Unknown base branch: ${base}`);
 
@@ -259,6 +334,7 @@ export async function remove(
 // ---------- sync / restack ----------
 
 export async function sync(wt: RepoWorktree): Promise<{ status: 'updated' | 'up-to-date' | 'missing' }> {
+  assertPresent(wt);
   try {
     return await git.syncFromOrigin(wt.path, wt.branch);
   } catch (e) {
@@ -360,6 +436,7 @@ export function prFor(wt: RepoWorktree): ReturnType<typeof github.prForTask> {
 }
 
 export async function openPr(wt: RepoWorktree, opts: { draft?: boolean } = {}): Promise<{ url: string }> {
+  assertPresent(wt);
   try {
     await git.pushBranch(wt.path, wt.branch, { setUpstream: true });
   } catch (e) {
@@ -371,5 +448,6 @@ export async function openPr(wt: RepoWorktree, opts: { draft?: boolean } = {}): 
 }
 
 export function mergePr(wt: RepoWorktree): ReturnType<typeof github.mergePrForTask> {
+  assertPresent(wt);
   return github.mergePrForTask(prTarget(wt), wt.mergeStrategy || db.settings.mergeStrategy);
 }

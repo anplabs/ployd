@@ -741,6 +741,15 @@ A workspace can open an existing branch: a local one, one only on origin
 worktree made outside Ployd. That last case is adopted (`adopted: true`):
 Remove only forgets it and never deletes the checkout.
 
+A workspace whose checkout is deleted outside Ployd (by hand, or with
+`git worktree remove`) is marked `missing` (`worktrees.refreshMissing`: on
+boot, every 10 s, and on `GET /api/state`). Nothing can start in it any more:
+no new card goes into it, a shared card or a stacked card not yet cut cannot
+dispatch (a `409` that leaves the card as it was), and Sync / Open PR / Merge
+PR answer `409`. Each of these checks the disk again first, so they do not
+depend on the sweep. Remove still works. The sidebar strikes the row out, and
+the worktree bar offers only "Remove from Ployd".
+
 In the sidebar each project row has a "New worktree" button, and each
 worktree is a foldable tree under its project: its cards (a stacked card sits
 under the card whose branch it was cut from), then the terminal sessions open

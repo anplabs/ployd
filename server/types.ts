@@ -245,6 +245,10 @@ export interface RepoWorktree {
   // True when the checkout already existed (made outside Ployd) and was
   // adopted. Removing the workspace then only forgets it.
   adopted?: boolean;
+  // True while the checkout is gone from disk (deleted by hand, or removed with
+  // `git worktree remove` outside Ployd). Kept current by worktrees.refreshMissing;
+  // nothing can run in the worktree until it is removed from Ployd.
+  missing?: boolean;
   // Overrides Settings.mergeStrategy for PRs inside this stack.
   mergeStrategy?: MergeStrategy;
   createdAt: string;
