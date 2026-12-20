@@ -217,6 +217,7 @@ test('routes: 400 without the plugin; 404 for a thread not on the task\'s PR; wr
     assert.strictEqual((await post('/threads/PRRT_open1/resolve')).status, 400);
     assert.strictEqual((await post('/threads/PRRT_open1/unresolve')).status, 400);
     assert.strictEqual((await post('/comments', { body: 'hi' })).status, 400);
+    assert.strictEqual((await post('/threads/bad%20id/resolve')).status, 400, 'the plugin gate comes before the id check');
     assert.strictEqual(calls.length, 0, 'no gh call while the plugin is not installed');
 
     store.db.settings.installedPlugins = ['github'];
@@ -254,6 +255,21 @@ test('routes: 400 without the plugin; 404 for a thread not on the task\'s PR; wr
     const st = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
     assert.strictEqual(st.tasks.find((t: { id: string }) => t.id === task.id).unresolvedThreads, 2);
 
+    // A shared card's branch is its workspace's: its PR is the workspace PR,
+    // so the routes leave it to the workspace, like the other PR routes do.
+    const shared = { ...task, id: 'ghtask0003', worktreeId: 'wt-1', useWorktree: false };
+    store.db.tasks.push(shared);
+    calls = [];
+    const sbase = `http://127.0.0.1:${port}/api/tasks/${shared.id}/pr`;
+    assert.deepStrictEqual(await (await fetch(`${sbase}/conversation`)).json(), { reason: 'shared' });
+    const spost = (p: string, body?: unknown) => fetch(sbase + p, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+    });
+    assert.strictEqual((await spost('/threads/PRRT_open1/resolve')).status, 409);
+    assert.strictEqual((await spost('/threads/PRRT_open1/reply', { body: 'x' })).status, 409);
+    assert.strictEqual((await spost('/comments', { body: 'x' })).status, 409);
+    assert.strictEqual(calls.length, 0, 'no gh call for a shared card');
+
     // gh failing on a write is a 502 with gh's message.
     failWith = { stderr: 'GraphQL: Resource not accessible by integration' };
     const fail = await post('/comments', { body: 'x' });
@@ -261,7 +277,7 @@ test('routes: 400 without the plugin; 404 for a thread not on the task\'s PR; wr
   } finally {
     failWith = null;
     store.db.settings.installedPlugins = prev;
-    store.db.tasks = store.db.tasks.filter((t: { id: string }) => t.id !== task.id);
+    store.db.tasks = store.db.tasks.filter((t: { id: string }) => t.id !== task.id && t.id !== 'ghtask0003');
     github._setGhRunner(null);
     server.close();
   }
@@ -295,10 +311,44 @@ test('pr-threads: note/prune broadcast only on change, and nothing runs without 
 
     await prThreads.note(task, { ...pr, state: 'merged' });
     assert.strictEqual(prThreads.get(task.id), undefined, 'a merged PR has no count');
+
+    calls = [];
+    await prThreads.note({ ...task, worktreeId: 'wt-1', useWorktree: false }, pr);
+    assert.strictEqual(prThreads.get(task.id), undefined, 'a shared card is not counted');
+    assert.strictEqual(calls.length, 0, 'and costs no gh call');
   } finally {
     unsub();
     store.db.settings.installedPlugins = prev;
     prThreads._counts.clear();
+    github._setGhRunner(null);
+  }
+});
+
+test('githubReview: threads are read page by page, following the cursor', async () => {
+  const page = (nodes: unknown[], next: string | null) => JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+    pageInfo: { hasNextPage: !!next, endCursor: next }, nodes,
+  } } } } });
+  const thread = (id: string, resolved = false) => ({ id, isResolved: resolved, isOutdated: false, path: 'a', line: 1, comments: { nodes: [] } });
+  const seen: string[][] = [];
+  github._setGhRunner(async (_cwd: string | undefined, args: string[]) => {
+    if (args[0] === 'repo') return { err: null, stdout: '{"owner":{"login":"o"},"name":"r"}', stderr: '' };
+    if (args[0] === 'pr') return { err: null, stdout: JSON.stringify(VIEW_PAYLOAD), stderr: '' };
+    seen.push(args);
+    const after = args.find((a) => a.startsWith('after='));
+    if (!after) return { err: null, stdout: page([thread('T1'), thread('T2', true)], 'CUR_1'), stderr: '' };
+    if (after === 'after=CUR_1') return { err: null, stdout: page([thread('T3')], null), stderr: '' };
+    return { err: Object.assign(new Error('x'), { code: 1 }), stdout: '', stderr: 'bad cursor' };
+  });
+  githubReview._slugCache.clear();
+  assert.strictEqual(githubReview.parsePageInfo(page([], 'C')), 'C');
+  assert.strictEqual(githubReview.parsePageInfo(page([], null)), null);
+  try {
+    assert.strictEqual(await githubReview.unresolvedCount('/repo', 7), 2, 'counted across both pages');
+    assert.strictEqual(seen.length, 2);
+    seen.length = 0;
+    const conv = await githubReview.fetchConversation('/repo', 7);
+    assert.deepStrictEqual(conv.threads.map((t: { id: string }) => t.id), ['T1', 'T2', 'T3'], 'a thread past the first page is visible');
+  } finally {
     github._setGhRunner(null);
   }
 });

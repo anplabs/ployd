@@ -70,6 +70,7 @@ function applyThreadsEvent(msg) {
 const REASONS = {
   'no-pr': 'This card has no pull request yet.',
   'no-branch': 'This card has no branch yet.',
+  shared: "This card works inside a shared worktree. Its PR is the workspace's; review it from the worktree workspace.",
   'gh-missing': 'GitHub CLI (gh) not found on PATH.',
   'not-authed': 'Not logged in to GitHub. Run `gh auth login`.',
   'not-github': "This checkout's remote isn't a GitHub repository.",
@@ -353,13 +354,25 @@ async function onClick(e) {
   }
   if (act === 'spawn') {
     const pr = view.data.pr;
+    // The base-branch picker lists local branches only. A head branch that
+    // exists only on origin can't be picked, so say so instead of letting the
+    // card quietly start from the current branch.
+    let local = true;
+    try {
+      const { branches } = await api('GET', `/api/repos/${encodeURIComponent(task.repoId)}/branches`);
+      local = (branches || []).includes(pr.headRefName);
+    } catch { /* keep going; the picker shows what it found */ }
     openTaskModalWith({
       repoId: task.repoId,
       prompt: found.item.prompts.task,
-      baseBranch: pr.headRefName,
+      baseBranch: local ? pr.headRefName : undefined,
       useWorktree: true,
       title: spawnTitle(found, pr),
+      // The prompt pushes to the PR branch itself. "Open a PR" (on from the
+      // last-used settings, say) would open a second PR into that branch.
+      withoutAddons: ['pull_request'],
     });
+    if (!local) toast(`The PR branch ${pr.headRefName} isn't a local branch here, so the card can't start from it. Check it out first, or pick another base branch.`, 'info');
   }
 }
 

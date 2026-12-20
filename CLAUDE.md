@@ -1247,12 +1247,21 @@ on the card. It uses the user's `gh auth login`. Nothing is stored and no token 
   characters, with no control characters other than `\n`, `\r` and `\t`. GraphQL
   queries are constant strings. Ids and numbers go as `-f`/`-F` argv fields. Text
   goes as the JSON body on stdin (`--input -`), and `gh pr comment` uses
-  `--body-file -`. Nothing is interpolated into a query.
+  `--body-file -`. Nothing is interpolated into a query. Threads are read 100 per
+  page, following `pageInfo` for up to 10 pages, so the count and the membership
+  check see every thread on a large PR.
+- **Shared cards are left out.** A shared card's branch is its workspace's, so its
+  PR is the workspace PR. As with the other PR routes, `GET …/conversation`
+  answers `{ reason: 'shared' }`, the writes answer 409, and the sweep doesn't
+  count it. Otherwise every shared card in a workspace would show the same
+  threads and sit in **Needs you** for them.
 - **Agent actions.** **Fix with agent** sends the thread's `prompts.followup` as a
   follow-up (`POST /api/tasks/:id/dispatch`). It shows only when the card has a
   session and is not running. **Spawn card** opens New Task prefilled with
-  `prompts.task`, on the PR's head branch. Nothing is created until the user clicks
-  Create. The feature never changes a task's column.
+  `prompts.task`, on the PR's head branch, with the "open a PR" add-on turned off
+  (the prompt pushes to the PR branch itself). A head branch that isn't local can't
+  be picked as a base, so the board says so instead. Nothing is created until the
+  user clicks Create. The feature never changes a task's column.
 - **The count.** `server/pr-threads.ts` piggybacks on `pr-refresh.ts`'s 60 s sweep,
   so it costs one GraphQL call per open PR. It counts unresolved, non-outdated
   threads, keeps them in memory (`Map`, never `db.json`), broadcasts

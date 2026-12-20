@@ -2384,6 +2384,15 @@ async function prRoute(req: Request, res: Response): Promise<PrRoute | null> {
   if (!pluginInstalled('github')) { err(res, 400, 'Install the GitHub plugin first'); return null; }
   const task = getTask(req.params.id);
   if (!task) { err(res, 404, 'Task not found'); return null; }
+  // A shared card's branch is its workspace's, so its "PR" is the workspace PR
+  // every other shared card there also resolves to. Like the other PR routes,
+  // leave that PR to the workspace rather than show it (and its writes) on
+  // each card.
+  if (worktrees.sharesWorktree(task)) {
+    if (req.method === 'GET') res.json({ reason: 'shared' });
+    else err(res, 409, SHARED_PR_MESSAGE);
+    return null;
+  }
   const { pr, reason } = await github.prForTask(task);
   if (!pr) {
     if (req.method === 'GET') res.json({ reason: reason || 'no-pr' });
@@ -2409,6 +2418,7 @@ async function threadRoute(
   req: Request, res: Response,
   write: (ctx: PrRoute, threadId: string) => Promise<githubReview.WriteResult>,
 ): Promise<void> {
+  if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
   const threadId = req.params.threadId;
   if (!githubReview.validThreadId(threadId)) return err(res, 404, 'Thread not found');
   const ctx = await prRoute(req, res);

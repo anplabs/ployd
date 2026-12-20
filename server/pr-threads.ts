@@ -17,6 +17,7 @@ import { db } from './store';
 import { broadcast } from './bus';
 import * as plugins from './plugins';
 import * as githubReview from './githubReview';
+import { sharesWorktree } from './worktrees';
 import type { PrInfo, Task } from './types';
 
 const counts = new Map<string, number>();
@@ -42,10 +43,13 @@ function drop(taskId: string): void {
 }
 
 // One task's count, from a PR its caller already resolved. Only an open PR
-// is counted; a merged or closed one has nothing left to answer.
+// is counted; a merged or closed one has nothing left to answer. A shared
+// card is skipped: its branch is the workspace's, so its PR is the workspace
+// PR, which would otherwise put every shared card there under "Needs you"
+// (and cost one GraphQL call each) for the same threads.
 async function note(task: Task, pr: PrInfo | null): Promise<void> {
   if (!installed()) return;
-  if (!pr || pr.state !== 'open') { drop(task.id); return; }
+  if (!pr || pr.state !== 'open' || sharesWorktree(task)) { drop(task.id); return; }
   const cwd = cwdOf(task);
   if (!cwd) return;
   const n = await githubReview.unresolvedCount(cwd, pr.number);
@@ -62,7 +66,7 @@ function prune(eligible: Set<string>): void {
 // After a reply/resolve from the drawer: recount now rather than on the next
 // sweep, so the badge follows the click.
 async function refreshNow(task: Task, prNumber: number): Promise<void> {
-  if (!installed() || task.status !== 'validation') return;
+  if (!installed() || task.status !== 'validation' || sharesWorktree(task)) return;
   const cwd = cwdOf(task);
   if (!cwd) return;
   const n = await githubReview.unresolvedCount(cwd, prNumber);
