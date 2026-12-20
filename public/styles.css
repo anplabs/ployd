@@ -404,20 +404,11 @@ button { font-family: inherit; }
 
 /* ── top bar ── */
 .topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 16px;
   padding: 10px 18px 10px 20px;
   background: var(--bg);
   position: relative; z-index: 5;
 }
-.brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex-shrink: 1; }
-.brand-icon { width: 32px; height: 32px; border-radius: var(--radius-sm); display: block; object-fit: contain; flex: none; }
-.brand h1 { font-family: var(--font-display); font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.2; white-space: nowrap; }
-.brand h1::after { content: ""; }
-/* The drawn lowercase wordmark (docs/BRAND.md): sized by height, colored by
-   the theme's text, so it reads cream on dark and ink on light. */
-.brand .wordmark { display: block; height: 19px; width: auto; margin-bottom: 2px; overflow: visible; }
-.brand > div { min-width: 0; overflow: hidden; }
-.tagline { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
 /* Hairline divider between logical button groups — reads like a native app's
@@ -797,7 +788,6 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
    (both bars use `.btn-collapsible` on the buttons that carry a label). ── */
 @media (max-width: 900px) {
   .topbar { padding: 8px 12px 8px 14px; gap: 10px; }
-  .tagline { display: none; }
   .topbar-actions { gap: 4px; }
   .topbar-sep { margin: 2px 4px; }
   .btn-collapsible .btn-label { display: none; }
@@ -817,8 +807,6 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
   /* A phone has no pixels to spend on the frame around the work sheet. */
   main { padding: 0 6px 6px; }
   .workarea { border-radius: var(--radius-md); }
-  .brand-icon { width: 28px; height: 28px; }
-  .brand h1 { font-size: 17px; }
   .topbar { gap: 6px; }
   .topbar-actions { gap: 2px; }
   .topbar-sep:first-child { display: none; }

@@ -570,6 +570,15 @@ app.whenReady().then(async () => {
   });
   buildAppMenu();
 
+  // Set the Dock icon at runtime. macOS caches an app's icon by bundle, so an
+  // install that auto-updated across the rebrand keeps showing the old icon
+  // even though the bundle's icon.icns is new. A dev run (`npm start`) shows
+  // Electron's own icon otherwise.
+  if (process.platform === 'darwin' && app.dock) {
+    const dockIcon = nativeImage.createFromPath(path.join(appRoot(), 'build', 'icon.png'));
+    if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+  }
+
   httpUrl = (await startServer()).url;
 
   createTray();

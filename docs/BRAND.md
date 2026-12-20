@@ -43,7 +43,7 @@ All artwork is vector. The PNGs are generated from it.
 
 The wordmark is drawn with strokes (stems and circular bowls, one stroke
 weight), not typeset. It needs no font file and renders the same everywhere.
-The app header draws the same paths inline with `currentColor`.
+The app header carries no logo or wordmark; the toolbar is enough once the app is open.
 
 Run `build/make-icons.sh` (macOS, needs Google Chrome) after you change a
 master. It regenerates `assets/logo.png`, `build/icon.png`, `build/icon.icns`,
