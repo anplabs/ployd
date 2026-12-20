@@ -67,7 +67,7 @@ if [ -f "$TRAY_SVG" ]; then
   rm -rf "$TMP"
 fi
 
-# 4) In-app UI logo, served static from public/ (favicon + header brand mark).
+# 4) In-app UI logo, served static from public/ (favicon).
 sips -s format png -z 256 256 "$SRC" --out public/logo.png >/dev/null
 
 # 5) README banner: docs/hero.html at 1280x640, rendered @2x → 2560x1280.
