@@ -514,6 +514,11 @@ export interface Task {
   // The commit a stacked card's branch was cut from, recorded when its worktree
   // is created. Restack replays only the commits after it.
   baseSha?: string | null;
+  // The card this one builds on (a groomed series of dependent tasks). Until
+  // its checkout exists it can't be dispatched before that card has finished,
+  // and is then cut from that card's branch, so its PR targets it — see
+  // worktrees.stackWaitReason / worktrees.prepareCheckout.
+  stackedOn?: string | null;
   model: string;
   permissionMode: string;
   allowedTools: string;

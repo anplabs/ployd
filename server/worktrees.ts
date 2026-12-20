@@ -162,6 +162,8 @@ export function resolveInput(repoId: string, raw: unknown, current?: string | nu
 // files under each other. `isLive` is passed in so this module stays clear of
 // the runner.
 export function busyReason(task: Task, isLive: (taskId: string) => boolean): string | null {
+  const waiting = stackWaitReason(task, isLive);
+  if (waiting) return waiting;
   const wt = forTask(task);
   if (wt && needsWorkspaceCheckout(task)) {
     try { assertPresent(wt); } catch (e) { return (e as Error).message; }
@@ -169,6 +171,74 @@ export function busyReason(task: Task, isLive: (taskId: string) => boolean): str
   if (!sharesWorktree(task) || !wt) return null;
   const other = db.tasks.find((t) => t.id !== task.id && t.worktreeId === wt.id && sharesWorktree(t) && isLive(t.id));
   return other ? `Another card is running in this worktree ("${other.title}"). Wait for it, or stack this card on its own branch.` : null;
+}
+
+// ---------- cards stacked on another card ----------
+
+// A groomed idea often splits into steps that build on each other. Such a card
+// records the card it builds on (`stackedOn`). It is cut from that card's
+// branch on its first dispatch, so it starts with that work and its PR targets
+// that branch, instead of an independent branch that lacks the code it needs.
+
+// The card this one is stacked on, while that still decides anything: only
+// until the card's own checkout exists (then its baseBranch says it all). A
+// deleted parent, or an archived one that never finished, no longer holds the
+// card back.
+export function stackParent(task: Task): Task | null {
+  if (!task.stackedOn || !task.useWorktree || task.worktreePath) return null;
+  const parent = db.tasks.find((t) => t.id === task.stackedOn && t.id !== task.id);
+  if (!parent) return null;
+  if (parent.archived && parent.status !== 'done' && parent.status !== 'validation') return null;
+  return parent;
+}
+
+// Why a stacked card can't be cut yet, or null. Its parent must have finished:
+// in Validation (its branch has the work) or Done. `merged` asks for Done only,
+// for Autonomous Mode, which merges each PR before it starts the next card.
+export function stackWaitReason(
+  task: Task,
+  isLive: (taskId: string) => boolean,
+  opts: { merged?: boolean } = {},
+): string | null {
+  const parent = stackParent(task);
+  if (!parent) return null;
+  const name = `"${parent.title}"`;
+  if (isLive(parent.id) || parent.status === 'running' || parent.status === 'code_review') {
+    return `This card is stacked on ${name}, which is still running. Dispatch it once that card finishes.`;
+  }
+  if (parent.status === 'done') return null;
+  if (parent.status === 'validation' && !opts.merged) return null;
+  if (parent.status === 'validation') return `This card is stacked on ${name}, which is not merged yet.`;
+  return `This card is stacked on ${name}, which has not finished yet. Run that card first, or unstack this one.`;
+}
+
+// The branch a stacked card is cut from (and its PR targets). A parent still in
+// review: its own branch. A parent that is done (merged): whatever it was cut
+// from, climbing past every done card, since a merged branch may be gone.
+// `merged` says the work landed upstream, so the cut should start from origin.
+export function stackBase(parent: Task): { base: string | null; merged: boolean } {
+  let t = parent;
+  const seen = new Set<string>();
+  while (t.status === 'done' && !seen.has(t.id)) {
+    seen.add(t.id);
+    const base = t.baseBranch;
+    if (!base) return { base: null, merged: true };
+    const owner = db.tasks.find((o) => o.id !== t.id && o.branch === base);
+    if (!owner || owner.status !== 'done') return { base, merged: true };
+    t = owner;
+  }
+  return { base: t.branch || t.baseBranch || null, merged: false };
+}
+
+// Where to cut a card whose parent was merged: origin's copy of the base (the
+// default branch when there is none), fetched first, because the local branch
+// usually doesn't have the merge yet. Falls back to the local base when there
+// is no remote or the fetch fails.
+async function mergedStartPoint(repoPath: string, base: string | null): Promise<string | null> {
+  try { await git.fetchOrigin(repoPath); } catch { /* offline or no remote: use what we have */ }
+  const name = base || (await git.defaultBranch(repoPath));
+  if (name && (await git.remoteBranchExists(repoPath, name))) return `origin/${name}`;
+  return base;
 }
 
 // Whether a run of this card needs the workspace checkout itself: a shared card
@@ -200,13 +270,21 @@ export async function prepareCheckout(task: Task, slug: string): Promise<void> {
     return;
   }
   if (task.useWorktree && !task.worktreePath) {
+    // A card stacked on another one starts from where that card ended.
+    let startPoint = task.baseBranch;
+    const parent = stackParent(task);
+    if (parent) {
+      const { base, merged } = stackBase(parent);
+      task.baseBranch = base;
+      startPoint = merged ? await mergedStartPoint(task.repoPath, base) : base;
+    }
     const template = repoSettings.forRepo(task.repoId).branchTemplate;
     const branchName = task.branchName
       || (template ? repoSettings.resolveBranchName(template, { slug, id: task.id }) : null);
-    const { wtPath, branch } = await git.addWorktree(task.repoPath, task.id, slug, branchName, task.baseBranch);
+    const { wtPath, branch } = await git.addWorktree(task.repoPath, task.id, slug, branchName, startPoint);
     task.worktreePath = wtPath;
     task.branch = branch;
-    task.baseSha = task.baseBranch ? await git.revParse(task.repoPath, task.baseBranch) : null;
+    task.baseSha = startPoint ? await git.revParse(task.repoPath, startPoint) : null;
     save();
   } else if (!task.useWorktree && task.baseBranch) {
     // Direct run: put the repo on the chosen branch first, but only when it

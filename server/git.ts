@@ -208,7 +208,10 @@ async function addWorktree(
   const wtPath = path.join(WORKTREES_DIR, `${repoName}--${slug}-${taskId}`);
   const branch = branchOverride?.trim() || `ployd/${slug}-${taskId}`;
   const args = ['worktree', 'add', wtPath, '-b', branch];
-  if (baseBranch?.trim()) args.push(baseBranch.trim());
+  // --no-track: cut from a remote-tracking ref (a stacked card whose parent was
+  // merged starts at origin/<base>), the new branch must not adopt it as its
+  // upstream, or a bare `git push` would aim at the base branch.
+  if (baseBranch?.trim()) args.push('--no-track', baseBranch.trim());
   await git(repoPath, args);
   return { wtPath, branch };
 }

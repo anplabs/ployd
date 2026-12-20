@@ -250,3 +250,42 @@ test('worktrees: a checkout deleted outside Ployd is marked missing and blocks w
   assert.strictEqual(shared.worktreeId, null);
   assert.strictEqual(stacked.worktreeId, null);
 });
+
+test('stacking: a card stacked on another waits for it, then is cut from its branch', async () => {
+  const api = tasks.createTask({ repoId: repo.id, prompt: 'add the endpoint', title: 'Stack API', useWorktree: true });
+  const ui = tasks.createTask({ repoId: repo.id, prompt: 'call the endpoint', title: 'Stack UI', useWorktree: true });
+  ui.stackedOn = api.id;
+
+  assert.match(worktrees.busyReason(ui, never) || '', /stacked on "Stack API", which has not finished/);
+  assert.match(worktrees.busyReason(ui, (tid: string) => tid === api.id) || '', /still running/);
+
+  await worktrees.prepareCheckout(api, 'stack-api');
+  commit(api.worktreePath, 'api.txt', 'endpoint\n', 'endpoint');
+  api.status = 'validation';
+  assert.strictEqual(worktrees.busyReason(ui, never), null, 'a parent in Validation lets it run');
+  assert.match(worktrees.stackWaitReason(ui, never, { merged: true }) || '', /not merged yet/,
+    'Autonomous Mode waits for the merge');
+
+  await worktrees.prepareCheckout(ui, 'stack-ui');
+  assert.strictEqual(ui.baseBranch, api.branch, 'cut from the parent\'s branch');
+  assert.strictEqual(worktrees.prBaseFor(ui), api.branch, 'its PR targets the parent\'s branch');
+  assert.ok(fs.existsSync(path.join(ui.worktreePath, 'api.txt')), 'it starts with the parent\'s work');
+  assert.strictEqual(ui.baseSha, sh(api.worktreePath, 'rev-parse', 'HEAD'));
+  assert.strictEqual(worktrees.stackParent(ui), null, 'once cut, the link no longer decides anything');
+});
+
+test('stacking: a parent that is done hands its own base down, past every done card', () => {
+  const base = tasks.createTask({ repoId: repo.id, prompt: 'x', title: 'Done base', useWorktree: true });
+  Object.assign(base, { status: 'done', branch: 'ployd/done-base', baseBranch: 'main' });
+  const mid = tasks.createTask({ repoId: repo.id, prompt: 'y', title: 'Done mid', useWorktree: true });
+  Object.assign(mid, { status: 'done', branch: 'ployd/done-mid', baseBranch: 'ployd/done-base' });
+  assert.deepStrictEqual(worktrees.stackBase(mid), { base: 'main', merged: true });
+
+  const open = tasks.createTask({ repoId: repo.id, prompt: 'z', title: 'In review', useWorktree: true });
+  Object.assign(open, { status: 'validation', branch: 'ployd/in-review', baseBranch: 'ployd/done-base' });
+  assert.deepStrictEqual(worktrees.stackBase(open), { base: 'ployd/in-review', merged: false });
+
+  const child = tasks.createTask({ repoId: repo.id, prompt: 'w', useWorktree: true });
+  child.stackedOn = 'deleted-task';
+  assert.strictEqual(worktrees.busyReason(child, never), null, 'a deleted parent no longer holds it back');
+});

@@ -188,7 +188,10 @@ function eligible(): Task[] {
     // A card sharing a worktree workspace has no PR of its own to grade and
     // merge (the workspace owns it), so the engine leaves it to the human.
     (t) => !t.archived && t.repoId === session!.repoId && t.status === 'ready' && !session!.owned.has(t.id) &&
-      !worktrees.sharesWorktree(t),
+      !worktrees.sharesWorktree(t) &&
+      // A card stacked on another waits until that one is merged: the engine
+      // merges each PR before it cuts the next card from what it left.
+      !worktrees.stackWaitReason(t, runner.isRunning, { merged: true }),
   );
 }
 

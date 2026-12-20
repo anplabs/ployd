@@ -1252,6 +1252,22 @@ sentinels). On success `spawnGroomedTasks` (in `index.ts`) creates the tasks —
 back-pointer on `task.groomingId`. To change how ideas are groomed, edit
 `groomer.ts` — it is the single source of truth for that flow.
 
+**Stacked groomed tasks.** When an idea splits into steps that build on each other,
+the spec marks it: `stackedOn` is the 1-based position of an earlier task in the
+list (`parseResult` turns it into a 0-based index and drops any link that is not to
+an earlier, kept task, so there are no cycles). `spawnGroomedTasks` stores it as
+`task.stackedOn` (the parent's id). `worktrees.ts` owns the rest. A stacked card
+can't be dispatched until its parent has finished (`stackWaitReason`, checked in
+`busyReason`: the parent must be in `validation` or `done`). On its first dispatch
+`prepareCheckout` cuts it from the parent's branch, so it starts with that work and
+its PR targets it (`stackBase`). If the parent is `done`, the card is cut from the
+parent's own base instead, climbing past done cards, from origin after a fetch,
+because the merge is usually not in the local branch yet. Autonomous Mode starts a
+stacked card only after its parent is merged (`merged: true`). Independent tasks
+stay independent and can run in parallel. The link stops mattering once the card's
+checkout exists. `PATCH { stackedOn }` changes it until then (null unstacks, and
+cycles are refused), and the card menu has **Unstack**.
+
 **Clarification loop (`awaiting`).** Rather than always inferring, the session may
 pause and ask the developer to clarify a genuine decision (scope, product behavior, a
 fork in the approach) before writing a spec. It emits `{ questions: [{ question,
