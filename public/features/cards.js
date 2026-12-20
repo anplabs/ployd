@@ -6,6 +6,7 @@ import { stopTask } from './dnd.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
 import { orchestrationCoreActions } from './permissions.js';
 import { prChipHtml, refreshPr } from './pr.js';
+import { threadChipHtml } from './pr-review.js';
 import { openTaskTerminal } from './terminal.js';
 import { worktreeOfTask } from './worktrees.js';
 
@@ -75,6 +76,8 @@ function renderCard(t) {
   }
   if (t.addons && t.addons.includes('code_review')) chips.push(`<span class="chip addon-chip" title="Self code-reviews and fixes issues before finishing">${icon('search')} review</span>`);
   if (t.codeReview) chips.push(gradeChipHtml(t.codeReview));
+  const threads = threadChipHtml(t);
+  if (threads) chips.push(threads);
   // Auto-detection replaces the hand-picked personas at dispatch, so show one
   // or the other — never both, which would misdescribe what actually runs.
   if (t.autoPersona) {

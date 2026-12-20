@@ -4,6 +4,7 @@ import { $, state } from '../core/state.js';
 import { renderDrawerHead, renderGroomingDrawerHead, renderOrchestrationDrawerHead } from './context-menu.js';
 import { renderPermissionPrompts } from './permissions.js';
 import { appendEvent, refreshPr, refreshRepoBranchForTask, scrollTimeline } from './pr.js';
+import { clearPrReview, loadPrReview } from './pr-review.js';
 import { markSeen } from './sidebar.js';
 
 
@@ -35,6 +36,7 @@ async function openDrawer(taskId) {
   state.openTaskId = taskId;
   state.openGroomingId = null;
   state.openOrchestrationId = null;
+  clearPrReview();
   $('#drawer').classList.remove('hidden');
   $('#drawer-overlay').classList.remove('hidden');
   $('#timeline').innerHTML = '<div class="ev-meta">loading session…</div>';
@@ -46,6 +48,8 @@ async function openDrawer(taskId) {
     renderDrawerHead(task);
     renderPermissionPrompts(taskId);
     if (task.branch) refreshPr(task.id, true); // lazily fetch the PR when the drawer opens
+    // GitHub plugin: the PR's review threads and comments (a no-op when not installed).
+    loadPrReview(task.id);
     if (!task.useWorktree) refreshRepoBranchForTask(task.id);
     $('#timeline').innerHTML = '';
     for (const ev of events) appendEvent(ev);
@@ -60,6 +64,7 @@ async function openGroomingDrawer(groomingId) {
   state.openTaskId = null;
   state.openGroomingId = groomingId;
   state.openOrchestrationId = null;
+  clearPrReview();
   $('#drawer').classList.remove('hidden');
   $('#drawer-overlay').classList.remove('hidden');
   $('#timeline').innerHTML = '<div class="ev-meta">loading session…</div>';
@@ -84,6 +89,7 @@ async function openOrchestrationDrawer(orchestrationId) {
   state.openTaskId = null;
   state.openGroomingId = null;
   state.openOrchestrationId = orchestrationId;
+  clearPrReview();
   $('#drawer').classList.remove('hidden');
   $('#drawer-overlay').classList.remove('hidden');
   $('#timeline').innerHTML = '<div class="ev-meta">loading session…</div>';
@@ -105,6 +111,7 @@ function closeDrawer() {
   state.openTaskId = null;
   state.openGroomingId = null;
   state.openOrchestrationId = null;
+  clearPrReview();
   $('#drawer').classList.add('hidden');
   $('#drawer-overlay').classList.add('hidden');
   renderPermissionPrompts(null);

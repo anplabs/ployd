@@ -528,6 +528,13 @@ function openTaskModalWith(seed = {}) {
   if (typeof seed.useWorktree === 'boolean') $('#task-worktree').checked = seed.useWorktree;
   if (seed.baseBranch) refreshBaseBranchPicker($('#task-repo').value, $('#task-base-branch'), seed.baseBranch);
   syncWorktreeFields();
+  if (seed.title) $('#task-title').value = seed.title;
+  // Add-ons a seed turns off over the prefilled defaults (Spawn card from a PR
+  // review comment drops "open a PR", see features/pr-review.js).
+  for (const id of Array.isArray(seed.withoutAddons) ? seed.withoutAddons : []) {
+    const box = document.querySelector(`#task-addon-list input[data-addon="${CSS.escape(id)}"]`);
+    if (box && box.checked) { box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
   $('#task-prompt').value = seed.prompt || '';
   $('#task-prompt').focus();
 }

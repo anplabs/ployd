@@ -32,6 +32,7 @@ import { filtersActive } from './filters.js';
 import { orchestrationCoreActions } from './permissions.js';
 import { prChipHtml, refreshPr } from './pr.js';
 import { openTaskTerminal } from './terminal.js';
+import { threadChipHtml } from './pr-review.js';
 
 
 // ---------- preferences ----------
@@ -182,6 +183,8 @@ function taskRow(t) {
   if (t.lastOutcome === 'stopped') flags.push('<span class="chip badge-stopped">stopped</span>');
   if (t.resolvingConflicts) flags.push(`<span class="chip conflict-chip">${icon('git-branch')} conflicts</span>`);
   const pending = pendingPermissions(t.id).length;
+  const threads = threadChipHtml(t);
+  if (threads) flags.push(threads);
   if (pending) flags.push(`<span class="chip needs-approval" title="Waiting for you to approve a tool">${icon('shield')} ${pending} to approve</span>`);
   if (isLive(t) && isAutoApprove(t.id)) flags.push(`<span class="chip auto-approve" title="Auto-approving every tool">${icon('zap')} auto</span>`);
   if (t.status === 'running' && t.activeSubagents > 0) flags.push(`<span class="chip subagents">${icon('bot')} ${t.activeSubagents}</span>`);

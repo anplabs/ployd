@@ -1683,6 +1683,61 @@ a.chip.pr:hover { border-color: currentColor; }
 .perm-auto.on .perm-auto-label { color: var(--green); }
 .perm-auto .btn { flex: none; }
 
+/* GitHub plugin: the card's PR conversation (features/pr-review.js). A folding
+   band between the head and the timeline, scrolled on its own so a long review
+   never pushes the session off screen. */
+.pr-review { border-bottom: 1px solid var(--hairline); }
+.pr-review details.prr > summary {
+  display: flex; align-items: center; gap: 8px; padding: 10px 26px; cursor: pointer;
+  font-size: 13px; font-weight: 600; list-style: none;
+}
+.pr-review details.prr > summary::-webkit-details-marker { display: none; }
+.pr-review details.prr > summary .prr-summary { flex: 1; }
+.pr-review details.prr > summary .btn { padding: 3px; }
+.prr-content {
+  max-height: min(50vh, 520px); overflow-y: auto; padding: 0 26px 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.prr-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.prr-title { font-weight: 600; margin-right: 4px; }
+.chip.prr-decision.approved { color: var(--green); border-color: var(--green-soft); }
+.chip.prr-decision.changes_requested { color: var(--conflict); border-color: var(--conflict-soft); }
+.prr-link { color: var(--text-dim); display: inline-flex; margin-left: 4px; }
+.prr-link:hover { color: var(--accent); }
+.prr-group-label {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--text-dim); margin-top: 4px;
+}
+.prr-thread {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.prr-thread.resolved { opacity: .75; }
+.prr-loc { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.prr-path { font-family: var(--mono); word-break: break-all; }
+.chip.prr-tag { font-size: 10px; padding: 1px 6px; }
+.prr-hunk {
+  margin: 0; font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+  background: var(--bg-raised); border-radius: var(--radius-xs); padding: 6px 8px;
+  white-space: pre; overflow-x: auto;
+}
+.prr-comment { display: flex; flex-direction: column; gap: 3px; }
+.prr-author { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.prr-time { color: var(--text-dim); }
+.prr-body { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.prr-actions, .prr-reply-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.prr-reply-actions { justify-content: flex-end; }
+.prr-actions .btn, .prr-reply-actions .btn, .prr-composer .btn { padding: 4px 9px; font-size: 12px; gap: 4px; }
+.prr-reply { display: flex; flex-direction: column; gap: 6px; }
+.prr-reply textarea, .prr-composer textarea { width: 100%; resize: vertical; font: inherit; font-size: 13px; }
+.prr-composer { display: flex; gap: 8px; align-items: flex-end; }
+.prr-resolved > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); padding: 2px 0; }
+.prr-resolved[open] { display: flex; flex-direction: column; gap: 10px; }
+.prr-empty { font-size: 12px; color: var(--text-dim); }
+.prr-err { font-family: var(--mono); font-size: 11px; white-space: pre-wrap; margin-top: 4px; }
+/* The card / list-row badge: something on the PR is waiting on you. */
+.chip.pr-threads-chip { color: var(--conflict); border-color: var(--conflict-soft); font-weight: 600; }
+
 .timeline { flex: 1; overflow-y: auto; padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; }
 
 .ev-prompt {
