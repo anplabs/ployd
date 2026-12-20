@@ -352,3 +352,140 @@ test('githubReview: threads are read page by page, following the cursor', async 
     github._setGhRunner(null);
   }
 });
+
+// ---------- the workspace's PR list ----------
+
+const LIST_PAYLOAD = [
+  { number: 7, title: 'Add things', author: { login: 'bob' }, headRefName: 'ployd/things', baseRefName: 'main', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', updatedAt: '2026-01-03T00:00:00Z', url: 'https://github.com/o/r/pull/7', isCrossRepository: false },
+  { number: 8, title: 'From a fork', author: null, headRefName: 'ployd/things', baseRefName: 'main', isDraft: true, reviewDecision: '', updatedAt: 'x', url: 'u', isCrossRepository: true },
+  { title: 'no number' },
+];
+
+test('githubReview: parseOpenPrs normalizes rows; counts leave out a PR with more threads than one page', () => {
+  const prs = githubReview.parseOpenPrs(JSON.stringify(LIST_PAYLOAD));
+  assert.deepStrictEqual(prs.map((p: { number: number }) => p.number), [7, 8]);
+  assert.strictEqual(prs[0].author, 'bob');
+  assert.strictEqual(prs[1].author, 'ghost');
+  assert.strictEqual(prs[1].isDraft, true);
+  assert.strictEqual(githubReview.parseOpenPrs('nope'), null);
+  assert.strictEqual(githubReview.parseOpenPrs('{}'), null);
+
+  const pr = (number: number, more: boolean) => ({ number, reviewThreads: { pageInfo: { hasNextPage: more }, nodes: [
+    { isResolved: false, isOutdated: false }, { isResolved: true, isOutdated: false }, { isResolved: false, isOutdated: true },
+  ] } });
+  const counts = githubReview.parseOpenCounts(JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr(7, false), pr(8, true)] } } } }));
+  assert.deepStrictEqual([...counts], [[7, 1]]);
+  assert.strictEqual(githubReview.parseOpenCounts('').size, 0);
+});
+
+test('githubReview: linkPrTasks links by head branch, prefers a resumable card, never links a fork', () => {
+  const prs = githubReview.parseOpenPrs(JSON.stringify(LIST_PAYLOAD));
+  const linked = githubReview.linkPrTasks(prs, [
+    { id: 'shared', branch: 'ployd/things', sessionId: 's', updatedAt: '2026-03', shared: true },
+    { id: 'fresh', branch: 'ployd/things', sessionId: null, updatedAt: '2026-02' },
+    { id: 'resumable', branch: 'ployd/things', sessionId: 's', updatedAt: '2026-01' },
+    { id: 'other', branch: 'elsewhere' },
+  ]);
+  assert.strictEqual(linked[0].taskId, 'resumable');
+  assert.strictEqual(linked[1].taskId, undefined, 'a fork branch of the same name is not this card');
+  assert.strictEqual(githubReview.linkPrTasks(prs, [])[0].taskId, undefined);
+});
+
+test('githubReview: parsePrNumber takes plain positive integers only', () => {
+  assert.strictEqual(githubReview.parsePrNumber('7'), 7);
+  for (const bad of ['0', '-1', '07', '1.5', '1e3', '7a', ' 7', '', '99999999999', '--web', undefined, 7]) {
+    assert.strictEqual(githubReview.parsePrNumber(bad), null, `refuses ${JSON.stringify(bad)}`);
+  }
+});
+
+test('githubReview: a new card is never told to push a fork or unsafe branch name to origin', () => {
+  const [thread] = githubReview.parseThreads(JSON.stringify(THREADS_PAYLOAD));
+  const pr = githubReview.parsePrView(JSON.stringify(VIEW_PAYLOAD)).pr;
+  for (const bad of [{ ...pr, headRefName: 'main', isCrossRepository: true }, { ...pr, headRefName: 'x;rm$(id)' }]) {
+    const prompt = githubReview.threadPrompt(thread, bad, 'task');
+    assert.ok(!prompt.includes('git push origin'), 'no push command');
+    assert.ok(prompt.includes('git fetch origin pull/7/head') && prompt.includes('Do not reply to or resolve'));
+  }
+  assert.ok(githubReview.safeBranch('feature/ação_1.2'));
+  for (const bad of ['-x', '/x', 'a..b', 'a b', 'a`id`', 'a:b', '']) assert.ok(!githubReview.safeBranch(bad), bad);
+});
+
+test('routes: the repo-wide PR list and conversation', async () => {
+  const index = require('../server/index');
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-prlist-repo-'));
+  store.db.repos.push({ id: 'r-list', name: 'list', path: repoDir });
+  const task = { id: 'ghtask0010', repoId: 'r-list', repoPath: repoDir, title: 'Things', prompt: 'p', status: 'backlog', branch: 'ployd/things', createdAt: store.now(), updatedAt: store.now() };
+  const archived = { ...task, id: 'ghtask0011', archived: true, updatedAt: '9999', sessionId: 's' };
+  store.db.tasks.push(task, archived);
+  const prev = store.db.settings.installedPlugins;
+  calls = [];
+  failWith = null;
+  github._setGhRunner(async (cwd: string | undefined, args: string[], input?: string) => {
+    calls.push({ cwd, args, input });
+    const ok = (o: unknown) => ({ err: null, stdout: JSON.stringify(o), stderr: '' });
+    const missing = { err: Object.assign(new Error('x'), { code: 1 }), stdout: '', stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 999. (repository.pullRequest)' };
+    if (args.includes('999') || args.includes('number=999')) return missing;
+    if (args[0] === 'pr' && args[1] === 'list') return ok(LIST_PAYLOAD);
+    if (args[0] === 'repo') return ok({ owner: { login: 'o' }, name: 'r' });
+    if (args[0] === 'pr' && args[1] === 'view') return ok(VIEW_PAYLOAD);
+    if (args[0] === 'pr' && args[1] === 'comment') return ok('');
+    if (args.includes('--input')) return ok({ data: {} });
+    if (args.some((a) => a.includes('pullRequests('))) return ok({ data: { repository: { pullRequests: { nodes: [{ number: 7, reviewThreads: { pageInfo: {}, nodes: [{ isResolved: false, isOutdated: false }] } }] } } } });
+    return ok(THREADS_PAYLOAD);
+  });
+  githubReview._slugCache.clear();
+  const { server, port } = await index.start(0);
+  const base = `http://127.0.0.1:${port}/api/repos/r-list/prs`;
+  const post = (p: string, body?: unknown) => fetch(base + p, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+  });
+  try {
+    store.db.settings.installedPlugins = [];
+    assert.strictEqual((await fetch(base)).status, 400);
+    assert.strictEqual((await fetch(`${base}/7/conversation`)).status, 400);
+    for (const p of ['/7/threads/PRRT_open1/reply', '/7/threads/PRRT_open1/resolve', '/7/threads/PRRT_open1/unresolve', '/7/comments', '/7/fetch-branch']) {
+      assert.strictEqual((await post(p, { body: 'hi' })).status, 400, p);
+    }
+    assert.strictEqual(calls.length, 0, 'no gh call while the plugin is not installed');
+
+    store.db.settings.installedPlugins = ['github'];
+    const list = await (await fetch(base)).json();
+    assert.deepStrictEqual(list.prs.map((p: { number: number; taskId?: string; unresolved?: number }) => [p.number, p.taskId, p.unresolved]),
+      [[7, 'ghtask0010', 1], [8, undefined, undefined]]);
+    assert.strictEqual((await fetch(`http://127.0.0.1:${port}/api/repos/nope/prs`)).status, 404);
+    assert.strictEqual((await fetch(`${base}?path=/etc`)).status, 404, 'only a checkout of this repo');
+
+    calls = [];
+    for (const bad of ['0', 'abc', '1.5', '-3']) {
+      assert.strictEqual((await fetch(`${base}/${bad}/conversation`)).status, 400, bad);
+      assert.strictEqual((await post(`/${bad}/comments`, { body: 'x' })).status, 400, bad);
+    }
+    assert.strictEqual(calls.length, 0, 'an invalid number reaches no gh call');
+
+    assert.strictEqual((await fetch(`${base}/999/conversation`)).status, 404);
+    assert.strictEqual((await post('/999/comments', { body: 'x' })).status, 404);
+    assert.strictEqual((await post('/999/threads/PRRT_open1/resolve')).status, 404);
+    assert.ok(!calls.some((c) => c.args[1] === 'comment' || c.args.includes('--input')), 'nothing was written');
+
+    const conv = await (await fetch(`${base}/7/conversation`)).json();
+    assert.strictEqual(conv.threads.length, 3);
+    assert.ok(conv.comments[0].prompts.task.includes('Do not reply to or resolve'));
+
+    calls = [];
+    assert.strictEqual((await post('/7/threads/PRRT_elsewhere/resolve')).status, 404);
+    assert.strictEqual((await post('/7/threads/PRRT_elsewhere/reply', { body: 'x' })).status, 404);
+    assert.ok(!calls.some((c) => c.args.includes('--input')), 'no mutation for a thread not on the PR');
+
+    assert.strictEqual((await post('/7/threads/PRRT_open1/reply', { body: 'bad\u0007' })).status, 400);
+    assert.strictEqual((await post('/7/threads/PRRT_open1/reply', { body: 'ok' })).status, 200);
+    assert.strictEqual((await post('/7/threads/PRRT_open1/resolve')).status, 200);
+    assert.strictEqual((await post('/7/threads/PRRT_done/unresolve')).status, 200);
+    assert.strictEqual((await post('/7/comments', { body: 'thanks' })).status, 200);
+  } finally {
+    store.db.settings.installedPlugins = prev;
+    store.db.tasks = store.db.tasks.filter((t: { repoId: string }) => t.repoId !== 'r-list');
+    store.db.repos = store.db.repos.filter((r: { id: string }) => r.id !== 'r-list');
+    github._setGhRunner(null);
+    server.close();
+  }
+});

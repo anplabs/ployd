@@ -2477,53 +2477,171 @@ app.get('/api/tasks/:id/pr/conversation', async (req: Request, res: Response) =>
   res.json(githubReview.withPrompts(conv));
 });
 
-// A thread write: validate the id, then check it against a fresh read of this
-// task's PR before touching it.
+// The writes, shared by the task routes and the repo-wide ones. `resolve` is the
+// route's front half: it answers the request itself and returns null when it
+// can't go on. `after` recounts the card's unresolved threads.
+type PrTarget = { cwd: string; prNumber: number; after: () => Promise<unknown> };
+type PrResolver = (req: Request, res: Response) => Promise<PrTarget | null>;
+
+const taskPr: PrResolver = async (req, res) => {
+  const ctx = await prRoute(req, res);
+  return ctx && { cwd: ctx.cwd, prNumber: ctx.prNumber, after: () => prThreads.refreshNow(ctx.task, ctx.prNumber) };
+};
+
+// A thread write: validate the id, then check it against a fresh read of that
+// PR before touching it.
 async function threadRoute(
-  req: Request, res: Response,
-  write: (ctx: PrRoute, threadId: string) => Promise<githubReview.WriteResult>,
+  req: Request, res: Response, resolve: PrResolver,
+  write: (cwd: string, threadId: string) => Promise<githubReview.WriteResult>,
 ): Promise<void> {
   if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
   const threadId = req.params.threadId;
   if (!githubReview.validThreadId(threadId)) return err(res, 404, 'Thread not found');
-  const ctx = await prRoute(req, res);
+  const ctx = await resolve(req, res);
   if (!ctx) return;
   const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
-  if (githubReview.isFailure(conv)) return err(res, 502, conv.message || 'Could not read the pull request');
+  if (githubReview.isFailure(conv)) {
+    if (githubReview.isMissingPr(conv)) return err(res, 404, 'Pull request not found');
+    return err(res, 502, conv.message || 'Could not read the pull request');
+  }
   if (!conv.threads.some((t) => t.id === threadId)) return err(res, 404, 'Thread not found on this pull request');
-  const result = await write(ctx, threadId);
+  const result = await write(ctx.cwd, threadId);
   if (!result.ok) return err(res, 502, result.message || 'GitHub refused the change');
-  await prThreads.refreshNow(ctx.task, ctx.prNumber);
+  await ctx.after();
   res.json({ ok: true });
 }
 
-app.post('/api/tasks/:id/pr/threads/:threadId/reply', async (req: Request, res: Response) => {
-  if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
-  const body = req.body && req.body.body;
-  const bad = githubReview.bodyError(body);
-  if (bad) return err(res, 400, bad);
-  await threadRoute(req, res, (ctx, threadId) => githubReview.replyToThread(ctx.cwd, threadId, body));
-});
+function mountPrWrites(base: string, resolve: PrResolver): void {
+  app.post(`${base}/threads/:threadId/reply`, async (req: Request, res: Response) => {
+    if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
+    const body = req.body && req.body.body;
+    const bad = githubReview.bodyError(body);
+    if (bad) return err(res, 400, bad);
+    await threadRoute(req, res, resolve, (cwd, threadId) => githubReview.replyToThread(cwd, threadId, body));
+  });
 
-app.post('/api/tasks/:id/pr/threads/:threadId/resolve', async (req: Request, res: Response) => {
-  await threadRoute(req, res, (ctx, threadId) => githubReview.resolveThread(ctx.cwd, threadId));
-});
+  app.post(`${base}/threads/:threadId/resolve`, async (req: Request, res: Response) => {
+    await threadRoute(req, res, resolve, githubReview.resolveThread);
+  });
 
-app.post('/api/tasks/:id/pr/threads/:threadId/unresolve', async (req: Request, res: Response) => {
-  await threadRoute(req, res, (ctx, threadId) => githubReview.unresolveThread(ctx.cwd, threadId));
-});
+  app.post(`${base}/threads/:threadId/unresolve`, async (req: Request, res: Response) => {
+    await threadRoute(req, res, resolve, githubReview.unresolveThread);
+  });
 
-app.post('/api/tasks/:id/pr/comments', async (req: Request, res: Response) => {
-  if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
-  const body = req.body && req.body.body;
-  const bad = githubReview.bodyError(body);
-  if (bad) return err(res, 400, bad);
-  const ctx = await prRoute(req, res);
+  app.post(`${base}/comments`, async (req: Request, res: Response) => {
+    if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
+    const body = req.body && req.body.body;
+    const bad = githubReview.bodyError(body);
+    if (bad) return err(res, 400, bad);
+    const ctx = await resolve(req, res);
+    if (!ctx) return;
+    const result = await githubReview.commentOnPr(ctx.cwd, ctx.prNumber, body);
+    if (!result.ok) return err(res, 502, result.message || 'Could not post the comment');
+    res.json({ ok: true });
+  });
+}
+
+mountPrWrites('/api/tasks/:id/pr', taskPr);
+
+// ---------- GitHub plugin: every open PR in a workspace ----------
+// The "Pull requests" list (public/features/pr-list.js). Here the client names
+// the PR, so its number is validated and looked up in the workspace's own repo
+// before anything is read or written.
+
+// Plugin gate, then the repo and its checkout.
+async function repoCheckout(req: Request, res: Response): Promise<{ repo: Repo; cwd: string } | null> {
+  if (!pluginInstalled('github')) { err(res, 400, 'Install the GitHub plugin first'); return null; }
+  const repo = db.repos.find((r) => r.id === req.params.id);
+  if (!repo) { err(res, 404, 'Repo not found'); return null; }
+  const cwd = await resolveRepoTarget(repo, req.query.path);
+  if (!cwd) { err(res, 404, 'Path not found'); return null; }
+  return { repo, cwd };
+}
+
+function linkableTasks(repoId: string): (githubReview.LinkableTask & { task: Task })[] {
+  return db.tasks
+    .filter((t) => !t.archived && t.repoId === repoId && t.branch)
+    .map((t) => ({ id: t.id, branch: t.branch, sessionId: t.sessionId, updatedAt: t.updatedAt, shared: worktrees.sharesWorktree(t), task: t }));
+}
+
+// Checkout plus a `:number` that is a PR of this repo. The GET and the thread
+// writes look the PR up again in fetchConversation; `lookup` is for the routes
+// that don't read it.
+async function repoPrNumber(req: Request, res: Response): Promise<{ repo: Repo; cwd: string; prNumber: number } | null> {
+  const ctx = await repoCheckout(req, res);
+  if (!ctx) return null;
+  const prNumber = githubReview.parsePrNumber(req.params.number);
+  if (!prNumber) { err(res, 400, 'Invalid pull request number'); return null; }
+  return { ...ctx, prNumber };
+}
+
+async function lookup(res: Response, cwd: string, prNumber: number): Promise<boolean> {
+  const found = await githubReview.findPr(cwd, prNumber);
+  if (!githubReview.isFailure(found)) return true;
+  if (githubReview.isMissingPr(found)) err(res, 404, 'Pull request not found');
+  else err(res, 502, GH_REASONS[found.reason] || found.message || 'Could not read the pull request');
+  return false;
+}
+
+const repoPr: PrResolver = async (req, res) => {
+  const ctx = await repoPrNumber(req, res);
+  if (!ctx || !(await lookup(res, ctx.cwd, ctx.prNumber))) return null;
+  return {
+    cwd: ctx.cwd,
+    prNumber: ctx.prNumber,
+    // Recount for the card(s) on this PR's branch, so their badges follow.
+    after: async () => {
+      for (const { task } of linkableTasks(ctx.repo.id)) {
+        if (task.status !== 'validation' || prThreads.get(task.id) === undefined) continue;
+        const { pr } = await github.prForTask(task);
+        if (pr && pr.number === ctx.prNumber) await prThreads.refreshNow(task, ctx.prNumber);
+      }
+    },
+  };
+};
+
+app.get('/api/repos/:id/prs', async (req: Request, res: Response) => {
+  const ctx = await repoCheckout(req, res);
   if (!ctx) return;
-  const result = await githubReview.commentOnPr(ctx.cwd, ctx.prNumber, body);
-  if (!result.ok) return err(res, 502, result.message || 'Could not post the comment');
-  res.json({ ok: true });
+  const [prs, counts] = await Promise.all([githubReview.listOpenPrs(ctx.cwd), githubReview.openPrCounts(ctx.cwd)]);
+  if (githubReview.isFailure(prs)) return res.json({ reason: prs.reason, message: prs.message });
+  res.json({
+    prs: githubReview.linkPrTasks(prs, linkableTasks(ctx.repo.id)).map((pr) => ({
+      ...pr,
+      // This read's count; the sweep's cached one when it has none.
+      unresolved: counts.get(pr.number) ?? (pr.taskId ? prThreads.get(pr.taskId) : undefined),
+    })),
+  });
 });
+
+app.get('/api/repos/:id/prs/:number/conversation', async (req: Request, res: Response) => {
+  const ctx = await repoPrNumber(req, res);
+  if (!ctx) return;
+  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  if (githubReview.isFailure(conv)) {
+    // Tell a number that isn't a PR here from a `gh` that can't answer.
+    if (!(await lookup(res, ctx.cwd, ctx.prNumber))) return;
+    return res.json({ reason: conv.reason, message: conv.message });
+  }
+  res.json(githubReview.withPrompts(conv));
+});
+
+// Before "Spawn card": fetch the PR's head branch so the new card can be based
+// on it. The name comes from GitHub, never from the client.
+app.post('/api/repos/:id/prs/:number/fetch-branch', async (req: Request, res: Response) => {
+  const ctx = await repoPrNumber(req, res);
+  if (!ctx) return;
+  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  if (githubReview.isFailure(conv)) {
+    if (githubReview.isMissingPr(conv)) return err(res, 404, 'Pull request not found');
+    return err(res, 502, conv.message || 'Could not read the pull request');
+  }
+  const branch = conv.pr.headRefName;
+  if (conv.pr.isCrossRepository || !githubReview.safeBranch(branch)) return res.json({ local: false, current: false });
+  res.json(await git.fetchBranch(ctx.repo.path, branch));
+});
+
+mountPrWrites('/api/repos/:id/prs/:number', repoPr);
 
 // Merge the task's open PR via `gh pr merge`. Used by the "Move to Done" flow so
 // a task can be wrapped up — merge, then optionally drop its worktree — in one

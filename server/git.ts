@@ -163,6 +163,21 @@ async function listBranches(repoPath: string): Promise<{ current: string | null;
   return { current: await currentBranch(repoPath), branches };
 }
 
+// Makes `branch` from origin available as a local branch, so a card can be cut
+// from a teammate's PR branch. Fast-forward only (no `+` in the refspec): local
+// commits are never overwritten. `local` is whether the branch exists here
+// afterwards, `current` whether the fetch also brought it up to date. The
+// caller vets the name (githubReview.safeBranch).
+async function fetchBranch(repoPath: string, branch: string): Promise<{ local: boolean; current: boolean }> {
+  try {
+    await git(repoPath, ['fetch', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+    return { local: true, current: true };
+  } catch {
+    // Checked out somewhere, diverged, or not on origin.
+    return { local: !!(await revParse(repoPath, `refs/heads/${branch}`)), current: false };
+  }
+}
+
 // Creates a new branch off `from` (defaulting to the repo's current HEAD) and
 // checks it out in the repo, so the user can spin up a fresh branch from the
 // board. `git checkout -b` fails loudly if the name already exists or the tree
@@ -531,6 +546,7 @@ export {
   currentBranch,
   defaultBranch,
   listBranches,
+  fetchBranch,
   createBranch,
   checkoutBranch,
   headSha,

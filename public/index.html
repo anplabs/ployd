@@ -133,6 +133,13 @@
         <span class="quick-menu-item-hint">Show the folder in your file manager</span>
       </span>
     </button>
+    <button class="quick-menu-item hidden" role="menuitem" id="workspace-prs">
+      <span class="i" data-icon="github"></span>
+      <span class="quick-menu-item-body">
+        <span class="quick-menu-item-label">Pull requests</span>
+        <span class="quick-menu-item-hint">Every open PR in this repo, and its review comments</span>
+      </span>
+    </button>
     <button class="quick-menu-item" role="menuitem" id="workspace-memory">
       <span class="i" data-icon="brain"></span>
       <span class="quick-menu-item-body">
@@ -1429,6 +1436,24 @@
         <button class="btn ghost" id="memory-close">Close</button>
         <button class="btn primary" id="memory-save"><span class="i" data-icon="check"></span>Save</button>
       </div>
+    </div>
+  </div>
+
+  <!-- GitHub plugin: every open PR in the workspace (features/pr-list.js). -->
+  <div id="modal-prs" class="modal hidden">
+    <div class="modal-box prl-box" role="dialog" aria-modal="true" aria-labelledby="pr-list-heading">
+      <div class="prl-head">
+        <button class="btn ghost icon small hidden" id="pr-list-back" title="Back to the list" aria-label="Back to the list"><span class="i" data-icon="arrow-left"></span></button>
+        <h2 id="pr-list-heading"><span class="i" data-icon="github"></span>Pull requests</h2>
+        <span class="field-hint" id="pr-list-sub"></span>
+        <button class="btn ghost icon small" id="pr-list-refresh" title="Refresh the list" aria-label="Refresh the list"></button>
+        <button class="btn ghost icon small" id="pr-list-close" title="Close" aria-label="Close"><span class="i" data-icon="x"></span></button>
+      </div>
+      <div id="pr-list-main">
+        <input id="pr-list-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Filter by title, number, author or branch" aria-label="Filter pull requests" />
+        <ul id="pr-list-rows" class="prl-rows"></ul>
+      </div>
+      <section id="pr-list-conversation" class="pr-review hidden" aria-label="Pull request conversation"></section>
     </div>
   </div>
 

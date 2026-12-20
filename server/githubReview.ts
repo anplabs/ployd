@@ -10,10 +10,11 @@
  * stdin (`--input -`) for anything carrying user text, which also keeps a long
  * reply clear of the OS argv limit. Nothing is ever interpolated into a query.
  *
- * This module knows nothing about tasks: every function takes a checkout (the
- * `gh` cwd) and a PR number, so a PR listed without a card can reuse it. The
- * task routes in index.ts resolve the PR server-side and check that a thread
- * belongs to it before writing.
+ * Every function takes a checkout (the `gh` cwd) and, for one PR, its number,
+ * never a task, so the drawer and the workspace's PR list share them. The only
+ * task-shaped input is linkPrTasks, which matches listed PRs to cards by
+ * branch. The routes in index.ts check that a thread belongs to the PR before
+ * writing.
  *
  * Agents never call any of this. Every write is the user's click.
  *
@@ -33,6 +34,23 @@ export interface PrHeader {
   baseRefName: string;
   headRefName: string;
   reviewDecision: string; // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | ''
+  isCrossRepository: boolean; // the head branch lives in a fork
+}
+
+// One row of the workspace's "Pull requests" list.
+export interface OpenPr {
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  headRefName: string;
+  baseRefName: string;
+  isDraft: boolean;
+  reviewDecision: string;
+  updatedAt: string;
+  isCrossRepository: boolean;
+  taskId?: string;
+  unresolved?: number;
 }
 
 export interface ReviewComment {
@@ -127,7 +145,26 @@ const UNRESOLVE_MUTATION = `mutation($threadId: ID!) {
   unresolveReviewThread(input: { threadId: $threadId }) { thread { id isResolved } }
 }`;
 
-const PR_VIEW_FIELDS = 'number,url,title,state,isDraft,author,baseRefName,headRefName,reviewDecision,comments,reviews';
+const PR_VIEW_FIELDS = 'number,url,title,state,isDraft,author,baseRefName,headRefName,reviewDecision,isCrossRepository,comments,reviews';
+
+const PR_LIST_FIELDS = 'number,title,author,headRefName,baseRefName,isDraft,reviewDecision,updatedAt,url,isCrossRepository';
+const PR_LIST_LIMIT = 100;
+
+// The unresolved counts of the same PRs `gh pr list` returns (newest first), in
+// one call. Only each PR's first 100 threads: past that the count is unknown.
+const OPEN_COUNTS_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes {
+        number
+        reviewThreads(first: 100) {
+          pageInfo { hasNextPage }
+          nodes { isResolved isOutdated }
+        }
+      }
+    }
+  }
+}`;
 
 // ---------- validators ----------
 
@@ -148,6 +185,20 @@ function bodyError(body: unknown): string | null {
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(body)) return 'The comment contains control characters';
   return null;
 }
+
+// A `:number` route parameter → the PR number, or null unless it is a plain
+// positive integer.
+function parsePrNumber(raw: unknown): number | null {
+  if (typeof raw !== 'string' || !/^[1-9]\d{0,9}$/.test(raw)) return null;
+  const n = Number(raw);
+  return n <= 2147483647 ? n : null;
+}
+
+// A branch name that is safe to hand to git and to quote inside a command an
+// agent is told to run. Git itself allows `;`, `$` and backquotes in a ref,
+// and a PR's head branch is someone else's text.
+const SAFE_BRANCH_RE = /^(?![-/])[\p{L}\p{N}._/+#@-]{1,200}$/u;
+const safeBranch = (name: string): boolean => SAFE_BRANCH_RE.test(name) && !name.includes('..');
 
 // ---------- pure parsers ----------
 
@@ -240,6 +291,7 @@ function parsePrView(stdout: string): { pr: PrHeader; comments: IssueComment[]; 
     baseRefName: str(j.baseRefName),
     headRefName: str(j.headRefName),
     reviewDecision: str(j.reviewDecision),
+    isCrossRepository: !!j.isCrossRepository,
   };
   const comments: IssueComment[] = (Array.isArray(j.comments) ? j.comments : [])
     .filter((c) => c && typeof c === 'object')
@@ -255,6 +307,67 @@ function parsePrView(stdout: string): { pr: PrHeader; comments: IssueComment[]; 
   return { pr, comments, reviews };
 }
 
+// `gh pr list --json PR_LIST_FIELDS` → rows, or null when unparsable.
+function parseOpenPrs(stdout: string): OpenPr[] | null {
+  const j = parseJson(stdout);
+  if (!Array.isArray(j)) return null;
+  return j
+    .filter((p) => p && typeof p === 'object' && Number.isInteger((p as Record<string, unknown>).number))
+    .map((p: Record<string, unknown>) => ({
+      number: p.number as number,
+      url: str(p.url),
+      title: str(p.title),
+      author: login(p.author),
+      headRefName: str(p.headRefName),
+      baseRefName: str(p.baseRefName),
+      isDraft: !!p.isDraft,
+      reviewDecision: str(p.reviewDecision),
+      updatedAt: str(p.updatedAt),
+      isCrossRepository: !!p.isCrossRepository,
+    }));
+}
+
+// OPEN_COUNTS_QUERY's payload → PR number → unresolved, non-outdated threads.
+// A PR with more threads than one page is left out (unknown, never a guess).
+function parseOpenCounts(stdout: string): Map<number, number> {
+  const out = new Map<number, number>();
+  type Node = { number?: unknown; reviewThreads?: { pageInfo?: { hasNextPage?: unknown }; nodes?: unknown } };
+  const j = parseJson(stdout) as { data?: { repository?: { pullRequests?: { nodes?: unknown } } } } | null;
+  const prs = j?.data?.repository?.pullRequests?.nodes;
+  for (const p of (Array.isArray(prs) ? prs : []) as (Node | null)[]) {
+    const threads = p?.reviewThreads?.nodes;
+    if (typeof p?.number !== 'number' || !Array.isArray(threads) || p.reviewThreads?.pageInfo?.hasNextPage === true) continue;
+    out.set(p.number, threads.filter((t) => t && !t.isResolved && !t.isOutdated).length);
+  }
+  return out;
+}
+
+export interface LinkableTask {
+  id: string;
+  branch?: string | null;
+  sessionId?: string | null;
+  updatedAt?: string;
+  shared?: boolean; // runs inside a workspace checkout; never offers Fix
+}
+
+// Gives each PR the card that owns its head branch. When several cards share
+// the branch, the one that can be resumed wins (its own checkout, a session),
+// then the latest. A fork's branch is never matched: its name only happens to
+// be the same, and linking it would let a stranger's comment reach that card.
+function linkPrTasks(prs: OpenPr[], tasks: LinkableTask[]): OpenPr[] {
+  const rank = (t: LinkableTask) => `${t.shared ? 0 : 1}${t.sessionId ? 1 : 0}${t.updatedAt || ''}`;
+  const byBranch = new Map<string, LinkableTask>();
+  for (const t of tasks) {
+    if (!t.branch) continue;
+    const held = byBranch.get(t.branch);
+    if (!held || rank(t) > rank(held)) byBranch.set(t.branch, t);
+  }
+  return prs.map((pr) => {
+    const t = pr.isCrossRepository ? undefined : byBranch.get(pr.headRefName);
+    return t ? { ...pr, taskId: t.id } : pr;
+  });
+}
+
 // ---------- agent prompts ----------
 
 const DO_NOT_POST = 'Do not reply to or resolve the thread on GitHub; the user does that from Ployd.';
@@ -265,11 +378,24 @@ function hunkExcerpt(hunk: string): string {
   return lines.length > HUNK_LINES ? ['…', ...lines.slice(-HUNK_LINES)].join('\n') : hunk;
 }
 
+type PromptPr = Pick<PrHeader, 'number' | 'url' | 'headRefName'> & { isCrossRepository?: boolean };
+
+// The closing instruction of a prompt. A new card is told where to push, except
+// when there is no such branch on origin (a fork) or its name is not safe to
+// put in a command: pushing that name to origin could hit an unrelated branch.
+function instruction(pr: PromptPr, mode: 'followup' | 'task'): string {
+  if (mode === 'followup') return `Address this review comment, commit and push to the PR branch. ${DO_NOT_POST}`;
+  if (pr.isCrossRepository || !safeBranch(pr.headRefName)) {
+    return `The PR branch is not one you can push to on origin. Get its code with \`git fetch origin pull/${Math.trunc(pr.number)}/head\`, address this review comment on top of FETCH_HEAD and commit locally. Do not push. ${DO_NOT_POST}`;
+  }
+  return `Work on top of the PR branch \`${pr.headRefName}\`. Address this review comment, commit and push to the PR branch (\`git push origin HEAD:${pr.headRefName}\`). ${DO_NOT_POST}`;
+}
+
 // The prompt for an agent asked to act on one review thread. `mode` 'followup'
 // resumes the card's own session (already on the PR branch); 'task' is a new
 // card cut from the PR's head branch, so it is told where to push. Both end
 // with the rule that the agent never posts to or resolves anything on GitHub.
-function threadPrompt(thread: ReviewThread, pr: Pick<PrHeader, 'number' | 'url' | 'headRefName'>, mode: 'followup' | 'task'): string {
+function threadPrompt(thread: ReviewThread, pr: PromptPr, mode: 'followup' | 'task'): string {
   const line = thread.line ?? thread.originalLine;
   const where = thread.path ? `${thread.path}${line ? `:${line}` : ''}` : '(the whole pull request)';
   const first = thread.comments[0];
@@ -282,23 +408,15 @@ function threadPrompt(thread: ReviewThread, pr: Pick<PrHeader, 'number' | 'url' 
   if (first?.diffHunk) parts.push('', 'Diff hunk:', '```diff', hunkExcerpt(first.diffHunk), '```');
   parts.push('', 'Comments:');
   for (const c of thread.comments) parts.push('', `@${c.author} wrote:`, c.body.trim());
-  parts.push('');
-  if (mode === 'task') {
-    parts.push(`Work on top of the PR branch \`${pr.headRefName}\`. Address this review comment, commit and push to the PR branch (\`git push origin HEAD:${pr.headRefName}\`). ${DO_NOT_POST}`);
-  } else {
-    parts.push(`Address this review comment, commit and push to the PR branch. ${DO_NOT_POST}`);
-  }
+  parts.push('', instruction(pr, mode));
   return parts.join('\n');
 }
 
 // The same for a conversation comment (not tied to a line of code).
-function commentPrompt(c: Pick<IssueComment, 'author' | 'body' | 'url'>, pr: Pick<PrHeader, 'number' | 'url' | 'headRefName'>, mode: 'followup' | 'task'): string {
+function commentPrompt(c: Pick<IssueComment, 'author' | 'body' | 'url'>, pr: PromptPr, mode: 'followup' | 'task'): string {
   const parts = [`A reviewer left a comment on pull request #${pr.number} (${pr.url}).`];
   if (c.url) parts.push(`Comment: ${c.url}`);
-  parts.push('', `@${c.author} wrote:`, c.body.trim(), '');
-  parts.push(mode === 'task'
-    ? `Work on top of the PR branch \`${pr.headRefName}\`. Address this review comment, commit and push to the PR branch (\`git push origin HEAD:${pr.headRefName}\`). ${DO_NOT_POST}`
-    : `Address this review comment, commit and push to the PR branch. ${DO_NOT_POST}`);
+  parts.push('', `@${c.author} wrote:`, c.body.trim(), '', instruction(pr, mode));
   return parts.join('\n');
 }
 
@@ -408,6 +526,32 @@ async function unresolvedCount(cwd: string, prNumber: number): Promise<number | 
   return isFailure(pages) ? null : pages.length;
 }
 
+async function listOpenPrs(cwd: string): Promise<OpenPr[] | Failure> {
+  const res = await github.gh(cwd, ['pr', 'list', '--state', 'open', '--limit', String(PR_LIST_LIMIT), '--json', PR_LIST_FIELDS]);
+  if (res.err) return { reason: github.classifyError(res), message: res.stderr.trim() || undefined };
+  const prs = parseOpenPrs(res.stdout);
+  return prs || { reason: 'error', message: 'Could not read the pull requests from gh' };
+}
+
+// Best-effort: an empty map (no counts) when anything goes wrong.
+async function openPrCounts(cwd: string): Promise<Map<number, number>> {
+  const slug = await repoSlug(cwd);
+  if (isFailure(slug)) return new Map();
+  const res = await github.gh(cwd, ['api', 'graphql', '-f', `query=${OPEN_COUNTS_QUERY}`, '-f', `owner=${slug.owner}`, '-f', `name=${slug.name}`]);
+  return res.err ? new Map() : parseOpenCounts(res.stdout);
+}
+
+// `gh`'s wording for a number that is not a PR of this repo.
+const isMissingPr = (f: Failure): boolean => /could not resolve to a pullrequest/i.test(f.message || '');
+
+// Whether PR `prNumber` exists in this checkout's repository.
+async function findPr(cwd: string, prNumber: number): Promise<{ number: number } | Failure> {
+  const res = await github.gh(cwd, ['pr', 'view', String(Math.trunc(prNumber)), '--json', 'number']);
+  if (res.err) return { reason: github.classifyError(res), message: res.stderr.trim() || undefined };
+  const j = parseJson(res.stdout) as { number?: unknown } | null;
+  return j && j.number === prNumber ? { number: prNumber } : { reason: 'error', message: 'Could not read the pull request from gh' };
+}
+
 // A GraphQL call whose variables travel as the JSON body on stdin.
 async function graphqlStdin(cwd: string, query: string, variables: Record<string, unknown>): Promise<WriteResult> {
   const res = await github.gh(cwd, ['api', 'graphql', '--input', '-'], JSON.stringify({ query, variables }));
@@ -455,6 +599,15 @@ export {
   commentPrompt,
   withPrompts,
   isFailure,
+  listOpenPrs,
+  openPrCounts,
+  findPr,
+  isMissingPr,
+  parseOpenPrs,
+  parseOpenCounts,
+  linkPrTasks,
+  parsePrNumber,
+  safeBranch,
   slugCache as _slugCache,
   THREADS_QUERY,
   COUNT_QUERY,
