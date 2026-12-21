@@ -4518,3 +4518,17 @@ test('index: GET /api/repos/:id/skills lists a checkout\'s skills and refuses a 
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test('macOS build: terminal sessions may use the microphone (claude voice dictation)', () => {
+  // A child's microphone use is charged to Ployd, and the hardened runtime denies
+  // it without a prompt unless the app has this entitlement. Both the app and its
+  // helpers are signed with this file (entitlements + entitlementsInherit).
+  const root = path.join(__dirname, '..');
+  const plist = fs.readFileSync(path.join(root, 'build', 'entitlements.mac.plist'), 'utf8');
+  assert.match(plist, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.strictEqual(pkg.build.mac.entitlements, 'build/entitlements.mac.plist');
+  assert.strictEqual(pkg.build.mac.entitlementsInherit, 'build/entitlements.mac.plist');
+  assert.ok(pkg.build.mac.hardenedRuntime, 'the entitlement only matters under the hardened runtime');
+  assert.ok(pkg.build.mac.extendInfo.NSMicrophoneUsageDescription, 'the microphone prompt needs its text');
+});

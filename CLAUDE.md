@@ -1461,3 +1461,10 @@ respect the invariants above, run lint + test, and summarize the diff and any ri
   (`ployd:update-install-failed`) instead of leaving a button that does nothing.
   Don't "fix" it by ignoring the error. If you add an entitlement, keep it to
   what the hardened runtime actually blocks — the app is not sandboxed.
+- **A terminal session's programs use Ployd's privacy permissions.** macOS charges
+  a child's microphone use to the app that launched it, so `claude`'s voice
+  dictation (hold Space) in a session is checked against *Ployd*, not against
+  `claude`'s own entitlements. That is why `build/entitlements.mac.plist` carries
+  `com.apple.security.device.audio-input` and `extendInfo` has
+  `NSMicrophoneUsageDescription`. Without the entitlement, the hardened runtime
+  denies the microphone with no prompt, and voice mode does nothing.

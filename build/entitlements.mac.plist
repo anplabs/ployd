@@ -7,5 +7,13 @@
     <true/>
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
+    <!-- The microphone, for the programs run in a terminal session (claude's voice
+         dictation: hold Space). macOS charges a child's microphone use to the app
+         that launched it, so it checks Ployd, not the child. Under the hardened
+         runtime, an app without this entitlement is denied the microphone with no
+         prompt. The prompt's text is NSMicrophoneUsageDescription in package.json
+         (build.mac.extendInfo). -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
   </dict>
 </plist>
