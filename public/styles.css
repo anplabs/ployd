@@ -1039,10 +1039,12 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .sb-project-row.active .sb-project-name { font-weight: 600; }
 .sb-project-btn { flex: 1; gap: 8px; }
 /* The branch gives way first: the name keeps its width (up to most of the row)
-   and the branch fills whatever is left, truncating as it goes. */
-.sb-project-name { flex: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+   and the branch fills whatever is left, truncating as it goes. It keeps a few
+   characters, though, so a long name can't squeeze it to nothing; hovering the
+   row scrolls both into view (sidebar.js, "Hover to read"). */
+.sb-project-name { flex: 0 1 auto; min-width: 0; max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-project-branch {
-  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1 1 0; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--mono); font-size: 11px; color: var(--text-dim);
 }
 .sb-project-status { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
@@ -1073,6 +1075,14 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .sb-session { font-size: 12.5px; padding: 5px 10px; color: var(--text-dim); gap: 8px; }
 .sb-session:hover, .sb-session.active { color: var(--text); }
 .sb-session-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A cut-off label scrolling on hover (sidebar.js, "Hover to read"): clip
+   instead of the ellipsis while it moves, and fade the right edge so the text
+   slides out of view rather than being cut. */
+.sb-marquee {
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
 .sb-session-note { flex: none; font-size: 11px; color: var(--text-dim); }
 /* A worktree workspace under its project (features/worktrees.js). */
 .sb-worktree-icon { display: inline-flex; flex: none; color: var(--text-dim); }
