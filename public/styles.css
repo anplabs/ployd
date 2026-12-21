@@ -1075,14 +1075,17 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .sb-session { font-size: 12.5px; padding: 5px 10px; color: var(--text-dim); gap: 8px; }
 .sb-session:hover, .sb-session.active { color: var(--text); }
 .sb-session-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A cut-off label scrolling on hover (sidebar.js, "Hover to read"): clip
-   instead of the ellipsis while it moves, and fade the right edge so the text
+/* A cut-off label scrolling on hover (sidebar.js, "Hover to read"): its text
+   sits in an inner span that slides, and the label fades the right edge so the text
    slides out of view rather than being cut. */
 .sb-marquee {
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
+/* The moving text. A transform, not text-indent: it never changes the label's
+   width, so the row around it stays still. */
+.sb-marquee-text { display: inline-block; vertical-align: top; will-change: transform; }
 .sb-session-note { flex: none; font-size: 11px; color: var(--text-dim); }
 /* A worktree workspace under its project (features/worktrees.js). */
 .sb-worktree-icon { display: inline-flex; flex: none; color: var(--text-dim); }

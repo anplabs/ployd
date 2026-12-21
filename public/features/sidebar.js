@@ -518,25 +518,47 @@ function marqueeKey(row) {
   return `${row.classList[0]}|${data}`;
 }
 
+// The text moves with a transform on an inner span, never with a layout
+// property. An earlier version animated text-indent on the label itself, and
+// that changes the label's own content width: the project name is a shrinkable
+// flex item, so its width, the branch next to it and the measured overflow all
+// moved with every frame, and the row shook at the end of each sweep. A
+// transform leaves layout alone, runs on the compositor, and keeps the row
+// still while only the text slides.
+//
+// All labels of a row share one cycle, so the name and the branch leave and
+// come back together.
 function animateLabels(row, elapsed) {
+  // Measure every label first, then write, so there is one layout pass.
+  const moving = [];
   for (const label of row.querySelectorAll(MARQUEE_LABELS)) {
     const overflow = label.scrollWidth - label.clientWidth;
-    if (overflow <= 1) continue;
     // Go past the end by the fade's width, so the last characters clear it.
-    const shift = overflow + MARQUEE_FADE;
-    // A very long name speeds up rather than taking forever to get to the end.
-    const travel = Math.min(6000, Math.max(600, (shift / MARQUEE_SPEED) * 1000));
-    const back = travel / 2;
-    const total = travel + MARQUEE_HOLD + back + MARQUEE_HOLD;
+    if (overflow > 1) moving.push({ label, shift: Math.ceil(overflow + MARQUEE_FADE) });
+  }
+  if (!moving.length) return;
+  const longest = Math.max(...moving.map((m) => m.shift));
+  // A very long name speeds up rather than taking forever to get to the end.
+  const travel = Math.min(6000, Math.max(600, (longest / MARQUEE_SPEED) * 1000));
+  const back = Math.max(400, travel / 2);
+  const total = MARQUEE_HOLD + travel + MARQUEE_HOLD + back;
+  const at = (ms) => ms / total;
+  for (const { label, shift } of moving) {
+    const text = document.createElement('span');
+    text.className = 'sb-marquee-text';
+    text.append(...label.childNodes);
+    label.append(text);
     label.classList.add('sb-marquee');
-    const anim = label.animate([
-      { textIndent: '0px', offset: 0, easing: 'ease-in-out' },
-      { textIndent: `${-shift}px`, offset: travel / total },
-      { textIndent: `${-shift}px`, offset: (travel + MARQUEE_HOLD) / total, easing: 'ease-in-out' },
-      { textIndent: '0px', offset: (travel + MARQUEE_HOLD + back) / total },
-      { textIndent: '0px', offset: 1 },
+    const anim = text.animate([
+      { transform: 'translateX(0)', offset: 0 },
+      { transform: 'translateX(0)', offset: at(MARQUEE_HOLD), easing: 'ease-in-out' },
+      { transform: `translateX(${-shift}px)`, offset: at(MARQUEE_HOLD + travel) },
+      { transform: `translateX(${-shift}px)`, offset: at(MARQUEE_HOLD + travel + MARQUEE_HOLD), easing: 'ease-in-out' },
+      { transform: 'translateX(0)', offset: 1 },
     ], { duration: total, iterations: Infinity });
-    anim.currentTime = elapsed;
+    // The pointer already rested for MARQUEE_DELAY, so the first cycle skips
+    // its opening hold and starts at the sweep.
+    anim.currentTime = MARQUEE_HOLD + elapsed;
   }
 }
 
@@ -557,16 +579,26 @@ function onMarqueeMove(e) {
   if (marquee && !marquee.focus && !marquee.row.contains(e.target)) stopMarquee();
 }
 
+// Unwrap the label: its text goes back in place and the ellipsis returns.
+function restoreLabel(label) {
+  const text = label.querySelector(':scope > .sb-marquee-text');
+  if (text) label.replaceChildren(...text.childNodes);
+  label.classList.remove('sb-marquee');
+}
+
 // Ease each moving label back to its start, then put the ellipsis back.
 function settleLabels(row) {
   for (const label of row.querySelectorAll('.sb-marquee')) {
-    const indent = getComputedStyle(label).textIndent;
-    label.getAnimations().forEach((a) => a.cancel());
-    if (parseFloat(indent) < -1) {
-      label.animate([{ textIndent: indent }, { textIndent: '0px' }], { duration: 220, easing: 'ease-out' })
-        .onfinish = () => label.classList.remove('sb-marquee');
+    const text = label.querySelector(':scope > .sb-marquee-text');
+    if (!text) { restoreLabel(label); continue; }
+    const { transform } = getComputedStyle(text);
+    text.getAnimations().forEach((a) => a.cancel());
+    const x = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
+    if (x < -1 && label.isConnected) {
+      text.animate([{ transform: `translateX(${x}px)` }, { transform: 'translateX(0)' }],
+        { duration: 220, easing: 'ease-out' }).onfinish = () => restoreLabel(label);
     } else {
-      label.classList.remove('sb-marquee');
+      restoreLabel(label);
     }
   }
 }
