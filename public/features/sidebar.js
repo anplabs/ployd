@@ -483,6 +483,104 @@ function orgHtml({ org, repos }, agents) {
       </div>`;
 }
 
+// Hover to read a cut-off name. The rail is narrow, so branch names, worktree
+// names and card titles are often cut off with an ellipsis. When the pointer
+// (or keyboard focus) rests on a row, each cut-off label in it slides left to
+// show the rest, holds, slides back, and repeats. This is how Spotify and Apple
+// Music show long track titles. A short delay keeps a quick sweep across the
+// rail from setting every row in motion, and leaving the row eases the text
+// back instead of snapping it. With reduced motion on there is no animation:
+// the row's tooltip still has the full name.
+//
+// The rail is rebuilt with innerHTML on every SSE tick, which replaces the
+// hovered row. renderSidebar() therefore calls resumeMarquee(), which finds the
+// row again by its key and continues each animation from the same point, so a
+// live task's updates don't restart the scroll. A replaced row also can't be
+// trusted to send mouseout, so while a row is in motion a document-level
+// mousemove checks that the pointer is still on it.
+const MARQUEE_ROWS = '.sb-project-btn, .sb-session, .sb-agent';
+const MARQUEE_LABELS = '.sb-project-name, .sb-project-branch, .sb-session-label, .sb-agent-title';
+const MARQUEE_DELAY = 350; // ms the pointer rests before the text moves
+const MARQUEE_SPEED = 45; // px per second, slow enough to read while it moves
+const MARQUEE_HOLD = 1200; // ms at each end
+const MARQUEE_FADE = 14; // px of the right-edge fade (matches .sb-marquee)
+let marquee = null; // { key, row, timer, startedAt }
+
+function marqueeKey(row) {
+  const data = [...row.attributes].filter((a) => a.name.startsWith('data-'))
+    .map((a) => `${a.name}=${a.value}`).join('&');
+  return `${row.classList[0]}|${data}`;
+}
+
+function animateLabels(row, elapsed) {
+  for (const label of row.querySelectorAll(MARQUEE_LABELS)) {
+    const overflow = label.scrollWidth - label.clientWidth;
+    if (overflow <= 1) continue;
+    // Go past the end by the fade's width, so the last characters clear it.
+    const shift = overflow + MARQUEE_FADE;
+    // A very long name speeds up rather than taking forever to get to the end.
+    const travel = Math.min(6000, Math.max(600, (shift / MARQUEE_SPEED) * 1000));
+    const back = travel / 2;
+    const total = travel + MARQUEE_HOLD + back + MARQUEE_HOLD;
+    label.classList.add('sb-marquee');
+    const anim = label.animate([
+      { textIndent: '0px', offset: 0, easing: 'ease-in-out' },
+      { textIndent: `${-shift}px`, offset: travel / total },
+      { textIndent: `${-shift}px`, offset: (travel + MARQUEE_HOLD) / total, easing: 'ease-in-out' },
+      { textIndent: '0px', offset: (travel + MARQUEE_HOLD + back) / total },
+      { textIndent: '0px', offset: 1 },
+    ], { duration: total, iterations: Infinity });
+    anim.currentTime = elapsed;
+  }
+}
+
+function startMarquee(row) {
+  if (marquee && marquee.row === row) return;
+  stopMarquee();
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const m = { key: marqueeKey(row), row, startedAt: 0, timer: 0, focus: false };
+  m.timer = setTimeout(() => {
+    m.startedAt = performance.now();
+    animateLabels(m.row, 0);
+  }, MARQUEE_DELAY);
+  marquee = m;
+  document.addEventListener('mousemove', onMarqueeMove, { passive: true });
+}
+
+function onMarqueeMove(e) {
+  if (marquee && !marquee.focus && !marquee.row.contains(e.target)) stopMarquee();
+}
+
+// Ease each moving label back to its start, then put the ellipsis back.
+function settleLabels(row) {
+  for (const label of row.querySelectorAll('.sb-marquee')) {
+    const indent = getComputedStyle(label).textIndent;
+    label.getAnimations().forEach((a) => a.cancel());
+    if (parseFloat(indent) < -1) {
+      label.animate([{ textIndent: indent }, { textIndent: '0px' }], { duration: 220, easing: 'ease-out' })
+        .onfinish = () => label.classList.remove('sb-marquee');
+    } else {
+      label.classList.remove('sb-marquee');
+    }
+  }
+}
+
+function stopMarquee() {
+  if (!marquee) return;
+  clearTimeout(marquee.timer);
+  document.removeEventListener('mousemove', onMarqueeMove);
+  settleLabels(marquee.row);
+  marquee = null;
+}
+
+function resumeMarquee(el) {
+  if (!marquee || marquee.row.isConnected) return;
+  const row = [...el.querySelectorAll(MARQUEE_ROWS)].find((r) => marqueeKey(r) === marquee.key);
+  if (!row) { stopMarquee(); return; }
+  marquee.row = row;
+  if (marquee.startedAt) animateLabels(row, performance.now() - marquee.startedAt);
+}
+
 function renderSidebar() {
   const el = $('#sidebar');
   if (!el || !sidebarOn()) return;
@@ -507,6 +605,7 @@ function renderSidebar() {
         : '<div class="sidebar-empty">No repositories yet.</div>'}
       </section>`;
   el.scrollTop = scroll;
+  resumeMarquee(el);
   // Branches and avatars come from the same per-repo lookup the Super View uses.
   for (const r of state.repos) refreshRepoBranchCard(r.id);
 }
@@ -581,6 +680,22 @@ export function init() {
       if (row) { openFromRail(kind, row.dataset[kind]); return; }
     }
   });
+
+  const sidebar = $('#sidebar');
+  const onEnter = (e) => {
+    const row = e.target.closest(MARQUEE_ROWS);
+    if (!row) return;
+    startMarquee(row);
+    // A keyboard-focused row keeps moving while the pointer is elsewhere.
+    if (marquee && e.type === 'focusin') marquee.focus = true;
+  };
+  const onLeave = (e) => {
+    if (marquee && !marquee.row.contains(e.relatedTarget)) stopMarquee();
+  };
+  sidebar.addEventListener('mouseover', onEnter);
+  sidebar.addEventListener('mouseout', onLeave);
+  sidebar.addEventListener('focusin', onEnter);
+  sidebar.addEventListener('focusout', onLeave);
 
   // Same right-click menu as the board card, so the sidebar isn't a second-class
   // way to reach a task.
