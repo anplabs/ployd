@@ -4,6 +4,7 @@ import { $, icon, state } from '../core/state.js';
 import { linearConfigured } from './linear.js';
 import { saveSettings } from './settings-modal.js';
 import { installedPluginIds, pluginInstalled, renderPluginState } from './settings.js';
+import { voiceConfigHtml } from './voice.js';
 import { currentWorkspaceRepoId } from './workspaces.js';
 
 
@@ -100,6 +101,7 @@ function openAutonomousModal() {
 // inside the plugin card when installed. The password field always starts empty:
 // we never echo the stored token back, only the redacted `linearConfigured` flag.
 function pluginConfigHtml(p) {
+  if (p.id === 'voice') return voiceConfigHtml();
   if (p.id !== 'linear' || !p.requiresApiKey) return '';
   const configured = linearConfigured();
   const note = configured

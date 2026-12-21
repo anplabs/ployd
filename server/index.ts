@@ -8,7 +8,7 @@ import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 
 import { spawnCompat } from './spawnCompat';
-import { db, save, id, now, readLog, removeLog, getTask, getRepo, getGrooming, getOrchestration } from './store';
+import { db, save, id, now, readLog, removeLog, getTask, getRepo, getGrooming, getOrchestration, DATA_DIR } from './store';
 import { broadcast, sse } from './bus';
 import { appRoot } from './paths';
 import type { GroomSpec } from './groomer';
@@ -48,6 +48,7 @@ import * as taskService from './tasks';
 import * as mcp from './mcp';
 import * as memory from './memory';
 import * as worktrees from './worktrees';
+import * as voice from './voice';
 
 const app = express();
 
@@ -333,6 +334,8 @@ function publicSettings(): PublicSettings {
     notifySessions: db.settings.notifySessions !== false,
     sessionAgents: db.settings.sessionAgents || [],
     sessionAgentsFound: sessionAgents.availability(db.settings.sessionAgents),
+    voiceModel: voice.sanitizeModel(db.settings.voiceModel),
+    voiceLanguage: voice.sanitizeLanguage(db.settings.voiceLanguage),
   };
 }
 
@@ -734,6 +737,18 @@ app.patch('/api/settings', (req: Request, res: Response) => {
   // Custom session agents: the board sends the full desired list; malformed rows
   // are dropped, like custom models (server/sessionAgents.ts).
   if ('sessionAgents' in req.body) db.settings.sessionAgents = sessionAgents.sanitize(req.body.sessionAgents);
+  // Voice Input: an unknown model or language is a 400, not silently dropped,
+  // because the card only ever sends values it was offered.
+  if ('voiceModel' in req.body) {
+    const v = req.body.voiceModel;
+    if (v !== '' && voice.sanitizeModel(v) !== v) return err(res, 400, 'Unknown voice model');
+    db.settings.voiceModel = v;
+  }
+  if ('voiceLanguage' in req.body) {
+    const v = String(req.body.voiceLanguage ?? '');
+    if (voice.sanitizeLanguage(v) !== v) return err(res, 400, 'voiceLanguage must be "auto" or a language code such as "en"');
+    db.settings.voiceLanguage = v;
+  }
 
   // Remote access: rotate the token on request (revokes all remote sessions),
   // then apply the on/off toggle — generating a token lazily when first enabling
@@ -1242,6 +1257,41 @@ app.get('/api/repos/:id/skills', async (req: Request, res: Response) => {
   const list = skills.discover([target, repo.path]);
   res.json({ skills: list.map(({ name, description, source, root }) => ({ name, description, source, root })) });
 });
+
+// ---------- voice input (Voice Input plugin, server/voice.ts) ----------
+
+// Speech-to-text runs on this machine (whisper.cpp). The audio is the raw body,
+// route-scoped like attachments, so the global JSON parser is untouched.
+voice.setModelsDir(path.join(DATA_DIR, 'models'));
+
+app.get('/api/voice', (req: Request, res: Response) => {
+  if (!pluginInstalled('voice')) return err(res, 400, 'Install the Voice Input plugin first');
+  res.json(voice.status(db.settings));
+});
+
+// Downloads one of voice.MODELS (an id, never a URL) into PLOYD_DATA_DIR/models.
+// Answers at once; the board polls GET /api/voice for progress.
+app.post('/api/voice/models/:id/download', (req: Request, res: Response) => {
+  if (!pluginInstalled('voice')) return err(res, 400, 'Install the Voice Input plugin first');
+  const r = voice.startDownload(req.params.id);
+  if (!r.ok) return err(res, r.status, r.error);
+  res.status(202).json(voice.status(db.settings));
+});
+
+app.post(
+  '/api/voice/transcribe',
+  express.raw({ type: ['audio/wav', 'application/octet-stream'], limit: '20mb' }),
+  async (req: Request, res: Response) => {
+    if (!pluginInstalled('voice')) return err(res, 400, 'Install the Voice Input plugin first');
+    const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    try {
+      res.json({ text: await voice.transcribe(audio, db.settings) });
+    } catch (e) {
+      const status = e instanceof voice.VoiceError ? e.status : 500;
+      err(res, status, (e as Error).message || 'Transcription failed');
+    }
+  },
+);
 
 // ---------- package scripts (the checkout's own npm/pnpm run targets) ----------
 

@@ -110,6 +110,23 @@ function createWindow(): void {
     },
   });
 
+  // Voice Input records the microphone from the board. Allow audio capture for
+  // our own local origin only, never video, never for any other page; every
+  // other permission keeps Electron's default (granted).
+  const ses = mainWindow.webContents.session;
+  const localOrigin = (u: string) => {
+    try { return new URL(u).origin === new URL(httpUrl).origin; } catch { return false; }
+  };
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media') return callback(true);
+    const types = (details as { mediaTypes?: string[] }).mediaTypes || [];
+    callback(localOrigin(details.requestingUrl || wc.getURL()) && !types.includes('video'));
+  });
+  ses.setPermissionCheckHandler((wc, permission, origin, details) => {
+    if (permission !== 'media') return true;
+    return localOrigin(origin) && (details as { mediaType?: string }).mediaType !== 'video';
+  });
+
   mainWindow.loadURL(httpUrl);
 
   mainWindow.once('ready-to-show', () => mainWindow!.show());

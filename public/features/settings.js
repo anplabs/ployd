@@ -4,6 +4,7 @@ import { $, isElectron, state } from '../core/state.js';
 import { renderAutonomous } from './autonomous.js';
 import { renderRunButton } from './scripts.js';
 import { playSound } from './sounds.js';
+import { renderVoiceButtons } from './voice.js';
 
 
 // ---------- settings ----------
@@ -151,6 +152,7 @@ function renderPluginState() {
   // its own render decides — this just makes installing/removing the plugin
   // show up without a reload.
   renderRunButton();
+  renderVoiceButtons();
   renderAutonomous();
 }
 

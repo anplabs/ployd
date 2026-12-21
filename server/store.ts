@@ -77,6 +77,9 @@ const DEFAULT_SETTINGS: Settings = {
   notifySessions: true,
   // No custom session agents until the user adds one in Settings → General.
   sessionAgents: [],
+  // Voice Input: use whichever model is installed, and let whisper detect the language.
+  voiceModel: '',
+  voiceLanguage: 'auto',
 };
 
 let db: Db = { repos: [], tasks: [], groomings: [], orchestrations: [], settings: { ...DEFAULT_SETTINGS } };

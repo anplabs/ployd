@@ -73,6 +73,14 @@ const PLUGINS: PluginInfo[] = [
     icon: 'github',
     requiresApiKey: false,
   },
+  {
+    id: 'voice',
+    name: 'Voice Input',
+    description:
+      'Dictate a task instead of typing it: a mic button in the task composers records you and fills in the prompt. Speech is turned into text on this machine by whisper.cpp; the audio never leaves it. Needs `brew install whisper-cpp` and a speech model, which you can download here once installed.',
+    icon: 'mic',
+    requiresApiKey: false,
+  },
 ];
 
 const byId = new Map(PLUGINS.map((p) => [p.id, p]));
