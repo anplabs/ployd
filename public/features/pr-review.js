@@ -1,11 +1,13 @@
 /* Ployd — GitHub plugin: a card's pull request conversation. No build step:
  * native ES module.
  *
- * Owns the drawer's "Pull request" section (#pr-review): review threads,
- * conversation comments and review bodies, with Reply / Resolve / Unresolve,
- * a Comment composer, and two agent actions per comment — Fix with agent
- * (a follow-up to the card's own session) and Spawn card (the New Task dialog,
- * prefilled; nothing is created until the user clicks Create).
+ * Owns the conversation panel: review threads, conversation comments and review
+ * bodies, with Reply / Resolve / Unresolve, a Comment composer, and two agent
+ * actions per comment — Fix with agent (a follow-up to the card's own session)
+ * and Spawn card (the New Task dialog, prefilled; nothing is created until the
+ * user clicks Create). `createPanel` makes one; the drawer's "Pull request"
+ * section (#pr-review) lives here, and the workspace's PR list
+ * (features/pr-list.js) makes a second.
  *
  * Also owns the swept unresolved-thread counts (server/pr-threads.ts), which
  * the card chip, the list row and the sidebar's "Needs you" read.
@@ -60,12 +62,12 @@ function applyThreadsEvent(msg) {
   const prev = threadCounts.get(msg.taskId);
   if (typeof msg.unresolved === 'number') threadCounts.set(msg.taskId, msg.unresolved);
   else threadCounts.delete(msg.taskId);
-  if (view.taskId === msg.taskId && state.openTaskId === msg.taskId && prev !== msg.unresolved && !hasDraft()) {
-    loadPrReview(msg.taskId);
+  if (drawer.key === msg.taskId && state.openTaskId === msg.taskId && prev !== msg.unresolved && !drawer.hasDraft()) {
+    drawer.load(msg.taskId);
   }
 }
 
-// ---------- the drawer section ----------
+// ---------- shared rendering ----------
 
 const REASONS = {
   'no-pr': 'This card has no pull request yet.',
@@ -82,46 +84,6 @@ const DECISIONS = {
   CHANGES_REQUESTED: 'changes requested',
   REVIEW_REQUIRED: 'review required',
 };
-
-// What the section shows. `data` is the last conversation, or { reason }.
-const view = {
-  taskId: null,
-  data: null,
-  loading: false,
-  open: null,      // the outer <details>; null = decide from the content
-  busy: null,      // `${act}:${id}` of the write in flight
-};
-
-const section = () => $('#pr-review');
-
-function clearPrReview() {
-  view.taskId = null;
-  view.data = null;
-  view.loading = false;
-  view.open = null;
-  view.busy = null;
-  const el = section();
-  if (el) { el.innerHTML = ''; el.classList.add('hidden'); }
-}
-
-async function loadPrReview(taskId) {
-  const task = state.tasks.get(taskId);
-  if (!pluginInstalled('github') || !task || !task.branch) { clearPrReview(); return; }
-  if (view.taskId !== taskId) { view.data = null; view.open = null; }
-  view.taskId = taskId;
-  view.loading = true;
-  renderPrReview();
-  let data;
-  try {
-    data = await api('GET', `/api/tasks/${taskId}/pr/conversation`);
-  } catch (e) {
-    data = { reason: 'error', message: e.message };
-  }
-  if (view.taskId !== taskId) return; // the drawer moved on meanwhile
-  view.data = data;
-  view.loading = false;
-  renderPrReview();
-}
 
 // Only GitHub links are made clickable.
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '');
@@ -148,22 +110,23 @@ function hunkHtml(hunk) {
 }
 
 // A button that shows a spinner (and stays disabled) while its write is in flight.
-function actBtn(act, id, glyph, label, extra = '') {
+function actBtn(view, act, id, glyph, label, extra = '') {
   const busy = view.busy === `${act}:${id}`;
   return `<button class="btn ghost small" data-act="${act}" data-id="${esc(id)}" ${view.busy ? 'disabled' : ''} ${extra}>${busy ? icon('loader', { spin: true }) : icon(glyph)}${esc(label)}</button>`;
 }
 
 // Fix with agent resumes the card's session, so it needs one, and not mid-run.
 function canFollowUp(task) {
-  return !!(task && task.sessionId && !isLive(task));
+  // A shared card's PR is its workspace's, so it gets no Fix (as in its drawer).
+  return !!(task && task.sessionId && !isLive(task) && !(task.worktreeId && !task.useWorktree));
 }
 
-function agentBtns(id, task) {
-  return (canFollowUp(task) ? actBtn('fix', id, 'bot', 'Fix with agent', 'title="Resume this card\'s session with the comment as a follow-up"') : '') +
-    actBtn('spawn', id, 'plus', 'Spawn card', 'title="Open New Task prefilled with the comment, on the PR branch"');
+function agentBtns(view, id, task) {
+  return (canFollowUp(task) ? actBtn(view, 'fix', id, 'bot', 'Fix with agent', 'title="Resume this card\'s session with the comment as a follow-up"') : '') +
+    actBtn(view, 'spawn', id, 'plus', 'Spawn card', 'title="Open New Task prefilled with the comment, on the PR branch"');
 }
 
-function threadHtml(th, task) {
+function threadHtml(view, th, task) {
   const line = th.line ?? th.originalLine;
   const where = th.path ? `${th.path}${line ? `:${line}` : ''}` : 'pull request';
   return `
@@ -175,101 +138,18 @@ function threadHtml(th, task) {
       ${hunkHtml(th.comments[0] && th.comments[0].diffHunk)}
       ${th.comments.map((c) => commentHtml(c, c.createdAt)).join('')}
       <div class="prr-actions">
-        ${actBtn('reply-open', th.id, 'message-square', 'Reply')}
-        ${th.isResolved ? actBtn('unresolve', th.id, 'rotate-cw', 'Unresolve') : actBtn('resolve', th.id, 'check', 'Resolve')}
-        ${agentBtns(th.id, task)}
+        ${actBtn(view, 'reply-open', th.id, 'message-square', 'Reply')}
+        ${th.isResolved ? actBtn(view, 'unresolve', th.id, 'rotate-cw', 'Unresolve') : actBtn(view, 'resolve', th.id, 'check', 'Resolve')}
+        ${agentBtns(view, th.id, task)}
       </div>
       <div class="prr-reply hidden" data-reply="${esc(th.id)}">
         <textarea rows="3" data-draft="reply:${esc(th.id)}" placeholder="Reply to this thread…"></textarea>
         <div class="prr-reply-actions">
           <button class="btn ghost small" data-act="reply-cancel" data-id="${esc(th.id)}">Cancel</button>
-          ${actBtn('reply', th.id, 'message-square', 'Reply')}
+          ${actBtn(view, 'reply', th.id, 'message-square', 'Reply')}
         </div>
       </div>
     </div>`;
-}
-
-function renderPrReview() {
-  const el = section();
-  if (!el) return;
-  const task = state.tasks.get(view.taskId);
-  if (!view.taskId || !task || !pluginInstalled('github')) { el.innerHTML = ''; el.classList.add('hidden'); return; }
-  el.classList.remove('hidden');
-
-  // Keep what the user is typing (and which reply boxes are open) across a redraw.
-  const drafts = new Map();
-  el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (t.value) drafts.set(t.dataset.draft, t.value); });
-  const openReplies = new Set([...el.querySelectorAll('.prr-reply:not(.hidden)')].map((r) => r.dataset.reply));
-  const resolvedOpen = !!el.querySelector('details.prr-resolved[open]');
-
-  const refresh = `<button class="btn ghost icon small" data-act="refresh" title="Refresh the pull request" aria-label="Refresh the pull request">${view.loading ? icon('loader', { spin: true }) : icon('rotate-cw')}</button>`;
-  const d = view.data;
-  let inner;
-  let summary = 'Pull request';
-  if (!d) {
-    inner = `<div class="prr-empty">${icon('loader', { spin: true })} Loading the conversation…</div>`;
-  } else if (d.reason) {
-    inner = `<div class="prr-empty">${esc(REASONS[d.reason] || REASONS.error)}${d.message ? `<div class="prr-err">${esc(d.message)}</div>` : ''}</div>`;
-  } else {
-    const pr = d.pr;
-    const open = d.threads.filter((t) => !t.isResolved);
-    const done = d.threads.filter((t) => t.isResolved);
-    const unresolved = open.filter((t) => !t.isOutdated).length;
-    summary = `Pull request #${pr.number}${unresolved ? ` · ${unresolved} unresolved` : ''}`;
-    const st = pr.isDraft && pr.state === 'open' ? 'draft' : pr.state;
-    const decision = DECISIONS[pr.reviewDecision];
-    const convo = [
-      ...d.reviews.map((r) => ({ kind: 'review', at: r.submittedAt, item: r })),
-      ...d.comments.map((c) => ({ kind: 'comment', at: c.createdAt, item: c })),
-    ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
-    inner = `
-      <div class="prr-head">
-        <span class="prr-title">${esc(pr.title)}</span>
-        <span class="chip pr pr-${esc(st)}">#${esc(pr.number)} · ${esc(st)}</span>
-        ${decision ? `<span class="chip prr-decision ${esc(pr.reviewDecision.toLowerCase())}">${esc(decision)}</span>` : ''}
-        ${ghLink(pr.url, 'Open the pull request on GitHub')}
-      </div>
-      <div class="prr-group-label">Review threads</div>
-      ${open.length ? open.map((t) => threadHtml(t, task)).join('') : '<div class="prr-empty">No open review threads.</div>'}
-      ${done.length ? `<details class="prr-resolved"${resolvedOpen ? ' open' : ''}><summary>${done.length} resolved thread${done.length === 1 ? '' : 's'}</summary>${done.map((t) => threadHtml(t, task)).join('')}</details>` : ''}
-      <div class="prr-group-label">Conversation</div>
-      ${convo.length ? convo.map(({ kind, item }) => `
-        <div class="prr-thread prr-convo" data-comment="${esc(item.id)}">
-          ${kind === 'review' ? `<div class="prr-loc">${icon('search')}<span class="prr-path">review${item.state ? ` · ${esc(item.state.toLowerCase().replace(/_/g, ' '))}` : ''}</span></div>` : ''}
-          ${commentHtml(item, kind === 'review' ? item.submittedAt : item.createdAt)}
-          <div class="prr-actions">${agentBtns(item.id, task)}</div>
-        </div>`).join('') : '<div class="prr-empty">No conversation comments.</div>'}
-      <div class="prr-composer">
-        <textarea rows="2" data-draft="comment" placeholder="Comment on the pull request…"></textarea>
-        ${actBtn('comment', 'pr', 'message-square', 'Comment')}
-      </div>`;
-    if (view.open === null) view.open = unresolved > 0;
-  }
-
-  el.innerHTML = `
-    <details class="prr"${view.open ? ' open' : ''}>
-      <summary>${icon('github')}<span class="prr-summary">${esc(summary)}</span>${refresh}</summary>
-      <div class="prr-content">${inner}</div>
-    </details>`;
-
-  el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (drafts.has(t.dataset.draft)) t.value = drafts.get(t.dataset.draft); });
-  el.querySelectorAll('.prr-reply').forEach((r) => { if (openReplies.has(r.dataset.reply)) r.classList.remove('hidden'); });
-}
-
-// Anything typed and not sent yet? Then a background refresh waits.
-function hasDraft() {
-  const el = section();
-  return !!el && [...el.querySelectorAll('textarea[data-draft]')].some((t) => t.value.trim());
-}
-
-// A thread or a conversation comment / review, by id.
-function findItem(id) {
-  const d = view.data;
-  if (!d || d.reason) return null;
-  const th = d.threads.find((t) => t.id === id);
-  if (th) return { kind: 'thread', item: th };
-  const c = d.comments.find((x) => x.id === id) || d.reviews.find((x) => x.id === id);
-  return c ? { kind: 'comment', item: c } : null;
 }
 
 function spawnTitle(found, pr) {
@@ -280,123 +160,310 @@ function spawnTitle(found, pr) {
   return `Review comment on #${pr.number}`;
 }
 
-// Run a write with the button spinning, toast gh's message verbatim on failure,
-// and reload the conversation once it lands.
-async function write(act, id, fn) {
-  const taskId = view.taskId;
-  view.busy = `${act}:${id}`;
-  renderPrReview();
-  try {
-    await fn();
-    return true;
-  } catch (e) {
-    toast(e.message);
-    return false;
-  } finally {
+// ---------- the panel ----------
+
+/*
+ * One conversation panel. A `key` says which pull request it shows.
+ *
+ *   element()     the container it renders into
+ *   context(key)  { base, repoId, taskId } — `base` is the API path of the PR
+ *                 ({base}/conversation, /threads/…, /comments); taskId is the
+ *                 linked card, if any. null when there is nothing to show.
+ *   foldable      wrap it in a <details> with a summary (the drawer); otherwise
+ *                 the host owns the heading and the refresh button
+ *   spawn(seed, pr)  opens New Task from the prefilled seed
+ */
+const panels = [];
+
+function createPanel({ element, context, foldable, spawn }) {
+  // What it shows. `data` is the last conversation, or { reason }.
+  const view = {
+    key: null,
+    data: null,
+    loading: false,
+    open: null,      // the outer <details>; null = decide from the content
+    busy: null,      // `${act}:${id}` of the write in flight
+  };
+
+  function clear() {
+    view.key = null;
+    view.data = null;
+    view.loading = false;
+    view.open = null;
     view.busy = null;
-    if (view.taskId === taskId) renderPrReview();
+    const el = element();
+    if (el) { el.innerHTML = ''; el.classList.add('hidden'); }
   }
+
+  async function load(key) {
+    const ctx = pluginInstalled('github') ? context(key) : null;
+    if (!ctx) { clear(); return; }
+    if (view.key !== key) {
+      // Drafts survive a redraw of the same PR only, never into another one.
+      view.data = null;
+      view.open = null;
+      view.busy = null;
+      element().innerHTML = '';
+    }
+    view.key = key;
+    view.loading = true;
+    render();
+    let data;
+    try {
+      data = await api('GET', `${ctx.base}/conversation`);
+    } catch (e) {
+      data = { reason: 'error', message: e.message };
+    }
+    if (view.key !== key) return; // the panel moved on meanwhile
+    view.data = data;
+    view.loading = false;
+    render();
+  }
+
+  // Anything typed and not sent yet? Then a background refresh waits.
+  function hasDraft() {
+    const el = element();
+    return !!el && [...el.querySelectorAll('textarea[data-draft]')].some((t) => t.value.trim());
+  }
+
+  // A thread or a conversation comment / review, by id.
+  function findItem(id) {
+    const d = view.data;
+    if (!d || d.reason) return null;
+    const th = d.threads.find((t) => t.id === id);
+    if (th) return { kind: 'thread', item: th };
+    const c = d.comments.find((x) => x.id === id) || d.reviews.find((x) => x.id === id);
+    return c ? { kind: 'comment', item: c } : null;
+  }
+
+  function render() {
+    const el = element();
+    if (!el) return;
+    const ctx = view.key !== null && pluginInstalled('github') ? context(view.key) : null;
+    if (!ctx) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+    const task = state.tasks.get(ctx.taskId);
+    el.classList.remove('hidden');
+
+    // Keep what the user is typing (and which reply boxes are open) across a redraw.
+    const drafts = new Map();
+    el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (t.value) drafts.set(t.dataset.draft, t.value); });
+    const openReplies = new Set([...el.querySelectorAll('.prr-reply:not(.hidden)')].map((r) => r.dataset.reply));
+    const resolvedOpen = !!el.querySelector('details.prr-resolved[open]');
+
+    const refresh = `<button class="btn ghost icon small" data-act="refresh" title="Refresh the pull request" aria-label="Refresh the pull request">${view.loading ? icon('loader', { spin: true }) : icon('rotate-cw')}</button>`;
+    const d = view.data;
+    let inner;
+    let summary = 'Pull request';
+    if (!d) {
+      inner = `<div class="prr-empty">${icon('loader', { spin: true })} Loading the conversation…</div>`;
+    } else if (d.reason) {
+      inner = `<div class="prr-empty">${esc(REASONS[d.reason] || REASONS.error)}${d.message ? `<div class="prr-err">${esc(d.message)}</div>` : ''}</div>`;
+    } else {
+      const pr = d.pr;
+      const open = d.threads.filter((t) => !t.isResolved);
+      const done = d.threads.filter((t) => t.isResolved);
+      const unresolved = open.filter((t) => !t.isOutdated).length;
+      summary = `Pull request #${pr.number}${unresolved ? ` · ${unresolved} unresolved` : ''}`;
+      const st = pr.isDraft && pr.state === 'open' ? 'draft' : pr.state;
+      const decision = DECISIONS[pr.reviewDecision];
+      const convo = [
+        ...d.reviews.map((r) => ({ kind: 'review', at: r.submittedAt, item: r })),
+        ...d.comments.map((c) => ({ kind: 'comment', at: c.createdAt, item: c })),
+      ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      inner = `
+        <div class="prr-head">
+          <span class="prr-title">${esc(pr.title)}</span>
+          <span class="chip pr pr-${esc(st)}">#${esc(pr.number)} · ${esc(st)}</span>
+          ${decision ? `<span class="chip prr-decision ${esc(pr.reviewDecision.toLowerCase())}">${esc(decision)}</span>` : ''}
+          ${ghLink(pr.url, 'Open the pull request on GitHub')}
+        </div>
+        <div class="prr-group-label">Review threads</div>
+        ${open.length ? open.map((t) => threadHtml(view, t, task)).join('') : '<div class="prr-empty">No open review threads.</div>'}
+        ${done.length ? `<details class="prr-resolved"${resolvedOpen ? ' open' : ''}><summary>${done.length} resolved thread${done.length === 1 ? '' : 's'}</summary>${done.map((t) => threadHtml(view, t, task)).join('')}</details>` : ''}
+        <div class="prr-group-label">Conversation</div>
+        ${convo.length ? convo.map(({ kind, item }) => `
+          <div class="prr-thread prr-convo" data-comment="${esc(item.id)}">
+            ${kind === 'review' ? `<div class="prr-loc">${icon('search')}<span class="prr-path">review${item.state ? ` · ${esc(item.state.toLowerCase().replace(/_/g, ' '))}` : ''}</span></div>` : ''}
+            ${commentHtml(item, kind === 'review' ? item.submittedAt : item.createdAt)}
+            <div class="prr-actions">${agentBtns(view, item.id, task)}</div>
+          </div>`).join('') : '<div class="prr-empty">No conversation comments.</div>'}
+        <div class="prr-composer">
+          <textarea rows="2" data-draft="comment" placeholder="Comment on the pull request…"></textarea>
+          ${actBtn(view, 'comment', 'pr', 'message-square', 'Comment')}
+        </div>`;
+      if (view.open === null) view.open = unresolved > 0;
+    }
+
+    el.innerHTML = foldable ? `
+      <details class="prr"${view.open ? ' open' : ''}>
+        <summary>${icon('github')}<span class="prr-summary">${esc(summary)}</span>${refresh}</summary>
+        <div class="prr-content">${inner}</div>
+      </details>` : `
+      <div class="prr">
+        <div class="prr-bar"><span class="prr-summary">${esc(summary)}</span>${refresh}</div>
+        <div class="prr-content">${inner}</div>
+      </div>`;
+
+    el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (drafts.has(t.dataset.draft)) t.value = drafts.get(t.dataset.draft); });
+    el.querySelectorAll('.prr-reply').forEach((r) => { if (openReplies.has(r.dataset.reply)) r.classList.remove('hidden'); });
+  }
+
+  // Run a write with the button spinning, toast gh's message verbatim on
+  // failure; the caller reloads the conversation once it lands.
+  async function write(act, id, fn) {
+    const key = view.key;
+    view.busy = `${act}:${id}`;
+    render();
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      toast(e.message);
+      return false;
+    } finally {
+      if (view.key === key) { view.busy = null; render(); }
+    }
+  }
+
+  async function onClick(e) {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || !element().contains(btn)) return;
+    const act = btn.dataset.act;
+    const id = btn.dataset.id;
+    const key = view.key;
+    const ctx = context(key);
+    if (!ctx) return;
+    const reload = () => { if (view.key === key) load(key); };
+    if (act === 'refresh') {
+      e.preventDefault(); // inside <summary>: don't fold the section
+      e.stopPropagation();
+      load(key);
+      return;
+    }
+    if (view.busy) return;
+    const tid = id ? encodeURIComponent(id) : '';
+
+    if (act === 'reply-open' || act === 'reply-cancel') {
+      const box = element().querySelector(`.prr-reply[data-reply="${CSS.escape(id)}"]`);
+      if (!box) return;
+      box.classList.toggle('hidden', act === 'reply-cancel');
+      if (act === 'reply-open') box.querySelector('textarea').focus();
+      return;
+    }
+    if (act === 'reply') {
+      const ta = element().querySelector(`textarea[data-draft="reply:${CSS.escape(id)}"]`);
+      const text = ta ? ta.value : '';
+      if (!text.trim()) { toast('Write a reply first'); return; }
+      const ok = await write(act, id, () => api('POST', `${ctx.base}/threads/${tid}/reply`, { body: text }));
+      if (ok) { clearDraft(`reply:${id}`); reload(); }
+      return;
+    }
+    if (act === 'resolve' || act === 'unresolve') {
+      const ok = await write(act, id, () => api('POST', `${ctx.base}/threads/${tid}/${act}`));
+      if (ok) reload();
+      return;
+    }
+    if (act === 'comment') {
+      const ta = element().querySelector('textarea[data-draft="comment"]');
+      const text = ta ? ta.value : '';
+      if (!text.trim()) { toast('Write a comment first'); return; }
+      const ok = await write(act, id, () => api('POST', `${ctx.base}/comments`, { body: text }));
+      if (ok) { clearDraft('comment'); reload(); }
+      return;
+    }
+    const found = findItem(id);
+    if (!found) return;
+    if (act === 'fix') {
+      const task = state.tasks.get(ctx.taskId);
+      if (!canFollowUp(task)) { toast('This card has no session to resume, or is running'); return; }
+      const ok = await write(act, id, () => api('POST', `/api/tasks/${encodeURIComponent(task.id)}/dispatch`, { message: found.item.prompts.followup }));
+      if (ok) toast('Sent to the agent as a follow-up', 'info');
+      return;
+    }
+    if (act === 'spawn') {
+      const pr = view.data.pr;
+      await spawn({
+        repoId: ctx.repoId,
+        prompt: found.item.prompts.task,
+        useWorktree: true,
+        title: spawnTitle(found, pr),
+        // The prompt pushes to the PR branch itself. "Open a PR" (on from the
+        // last-used settings, say) would open a second PR into that branch.
+        withoutAddons: ['pull_request'],
+      }, pr, { ...ctx, write: (fn) => write(act, id, fn) });
+    }
+  }
+
+  // The write redrew the panel and carried the sent text over; drop it.
+  function clearDraft(draft) {
+    const ta = element().querySelector(`textarea[data-draft="${CSS.escape(draft)}"]`);
+    if (ta) ta.value = '';
+  }
+
+  function init() {
+    element().addEventListener('click', onClick);
+    // The outer section remembers being folded or unfolded by hand.
+    element().addEventListener('toggle', (e) => {
+      if (e.target.matches && e.target.matches('details.prr')) view.open = e.target.open;
+    }, true);
+    element().addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+      const ta = e.target.closest('textarea[data-draft]');
+      if (!ta) return;
+      const draft = ta.dataset.draft;
+      const sel = draft === 'comment' ? '[data-act="comment"]' : `[data-act="reply"][data-id="${CSS.escape(draft.slice('reply:'.length))}"]`;
+      const btn = element().querySelector(sel);
+      if (btn) { e.preventDefault(); btn.click(); }
+    });
+  }
+
+  const panel = {
+    load, clear, render, hasDraft, init,
+    get key() { return view.key; },
+    get taskId() { return view.key === null ? null : context(view.key)?.taskId || null; },
+  };
+  panels.push(panel);
+  return panel;
 }
 
-async function onClick(e) {
-  const btn = e.target.closest('[data-act]');
-  if (!btn || !section().contains(btn)) return;
-  const act = btn.dataset.act;
-  const id = btn.dataset.id;
-  const taskId = view.taskId;
-  const task = state.tasks.get(taskId);
-  if (!task) return;
-  if (act === 'refresh') {
-    e.preventDefault(); // inside <summary>: don't fold the section
-    e.stopPropagation();
-    loadPrReview(taskId);
-    return;
-  }
-  if (view.busy) return;
-  const base = `/api/tasks/${encodeURIComponent(taskId)}/pr`;
-  const tid = id ? encodeURIComponent(id) : '';
+// The base-branch picker lists local branches only. When the PR's head is not
+// one, say so instead of letting the card quietly start from the current branch.
+function openSpawnedCard(seed, pr, local) {
+  openTaskModalWith({ ...seed, baseBranch: local ? pr.headRefName : undefined });
+  if (!local) toast(`The PR branch ${pr.headRefName} isn't a local branch here, so the card can't start from it. Check it out first, or pick another base branch.`, 'info');
+}
 
-  if (act === 'reply-open' || act === 'reply-cancel') {
-    const box = section().querySelector(`.prr-reply[data-reply="${CSS.escape(id)}"]`);
-    if (!box) return;
-    box.classList.toggle('hidden', act === 'reply-cancel');
-    if (act === 'reply-open') box.querySelector('textarea').focus();
-    return;
-  }
-  if (act === 'reply') {
-    const ta = section().querySelector(`textarea[data-draft="reply:${CSS.escape(id)}"]`);
-    const text = ta ? ta.value : '';
-    if (!text.trim()) { toast('Write a reply first'); return; }
-    const ok = await write(act, id, () => api('POST', `${base}/threads/${tid}/reply`, { body: text }));
-    if (ok) { if (ta) ta.value = ''; loadPrReview(taskId); }
-    return;
-  }
-  if (act === 'resolve' || act === 'unresolve') {
-    const ok = await write(act, id, () => api('POST', `${base}/threads/${tid}/${act}`));
-    if (ok) loadPrReview(taskId);
-    return;
-  }
-  if (act === 'comment') {
-    const ta = section().querySelector('textarea[data-draft="comment"]');
-    const text = ta ? ta.value : '';
-    if (!text.trim()) { toast('Write a comment first'); return; }
-    const ok = await write(act, id, () => api('POST', `${base}/comments`, { body: text }));
-    if (ok) { if (ta) ta.value = ''; loadPrReview(taskId); }
-    return;
-  }
-  const found = findItem(id);
-  if (!found) return;
-  if (act === 'fix') {
-    if (!canFollowUp(task)) { toast('This card has no session to resume, or is running'); return; }
-    const ok = await write(act, id, () => api('POST', `/api/tasks/${encodeURIComponent(taskId)}/dispatch`, { message: found.item.prompts.followup }));
-    if (ok) toast('Sent to the agent as a follow-up', 'info');
-    return;
-  }
-  if (act === 'spawn') {
-    const pr = view.data.pr;
-    // The base-branch picker lists local branches only. A head branch that
-    // exists only on origin can't be picked, so say so instead of letting the
-    // card quietly start from the current branch.
+// ---------- the drawer section ----------
+
+const drawer = createPanel({
+  element: () => $('#pr-review'),
+  foldable: true,
+  context(taskId) {
+    const task = state.tasks.get(taskId);
+    if (!task || !task.branch) return null;
+    return { base: `/api/tasks/${encodeURIComponent(taskId)}/pr`, repoId: task.repoId, taskId };
+  },
+  async spawn(seed, pr, { repoId }) {
     let local = true;
     try {
-      const { branches } = await api('GET', `/api/repos/${encodeURIComponent(task.repoId)}/branches`);
+      const { branches } = await api('GET', `/api/repos/${encodeURIComponent(repoId)}/branches`);
       local = (branches || []).includes(pr.headRefName);
     } catch { /* keep going; the picker shows what it found */ }
-    openTaskModalWith({
-      repoId: task.repoId,
-      prompt: found.item.prompts.task,
-      baseBranch: local ? pr.headRefName : undefined,
-      useWorktree: true,
-      title: spawnTitle(found, pr),
-      // The prompt pushes to the PR branch itself. "Open a PR" (on from the
-      // last-used settings, say) would open a second PR into that branch.
-      withoutAddons: ['pull_request'],
-    });
-    if (!local) toast(`The PR branch ${pr.headRefName} isn't a local branch here, so the card can't start from it. Check it out first, or pick another base branch.`, 'info');
-  }
-}
+    openSpawnedCard(seed, pr, local);
+  },
+});
+
+const clearPrReview = () => drawer.clear();
+const loadPrReview = (taskId) => drawer.load(taskId);
 
 // Load-time wiring. Called from app.js.
 export function init() {
-  section().addEventListener('click', onClick);
-  // The outer section remembers being folded or unfolded by hand.
-  section().addEventListener('toggle', (e) => {
-    if (e.target.matches && e.target.matches('details.prr')) view.open = e.target.open;
-  }, true);
-  section().addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
-    const ta = e.target.closest('textarea[data-draft]');
-    if (!ta) return;
-    const draft = ta.dataset.draft;
-    const sel = draft === 'comment' ? '[data-act="comment"]' : `[data-act="reply"][data-id="${CSS.escape(draft.slice('reply:'.length))}"]`;
-    const btn = section().querySelector(sel);
-    if (btn) { e.preventDefault(); btn.click(); }
-  });
+  drawer.init();
 }
 
 // Re-draw from the cached conversation (a task change can show/hide Fix).
 function rerenderPrReview(taskId) {
-  if (view.taskId === taskId) renderPrReview();
+  for (const p of panels) if (p.taskId === taskId) p.render();
 }
 
-export { applyThreadsEvent, clearPrReview, loadPrReview, rerenderPrReview, seedThreadCounts, threadChipHtml, unresolvedLabel, unresolvedThreads };
+export { applyThreadsEvent, clearPrReview, createPanel, loadPrReview, openSpawnedCard, rerenderPrReview, seedThreadCounts, threadChipHtml, unresolvedLabel, unresolvedThreads };

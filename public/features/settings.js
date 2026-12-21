@@ -146,6 +146,7 @@ function renderPluginState() {
   $('#btn-orchestrate').classList.toggle('hidden', !pluginInstalled('orchestration'));
   $('#btn-linear').classList.toggle('hidden', !pluginInstalled('linear'));
   $('#btn-specs').classList.toggle('hidden', !pluginInstalled('repo-specs'));
+  $('#workspace-prs').classList.toggle('hidden', !pluginInstalled('github'));
   // The workspace Run button also depends on the checkout having scripts, so
   // its own render decides — this just makes installing/removing the plugin
   // show up without a reload.
