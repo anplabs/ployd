@@ -115,7 +115,8 @@
       "gatekeeperAssess": false,
       "extendInfo": {
         "LSUIElement": false,
-        "NSSupportsAutomaticGraphicsSwitching": true
+        "NSSupportsAutomaticGraphicsSwitching": true,
+        "NSMicrophoneUsageDescription": "Programs you run in a Ployd terminal session, such as Claude Code voice dictation, use the microphone."
       }
     },
     "dmg": {
