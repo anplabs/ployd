@@ -171,11 +171,21 @@ function createPane() {
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
-  // Let the panel's own hotkeys — and the tab strip's ⌘W/⌘D — through instead of
-  // sending them to the shell.
-  term.attachCustomKeyEventHandler((e) => !(e.type === 'keydown' && (hotkey(e) || tabHotkey(e))));
-
   const pane = { id: null, el, xterm: term, fit, queue: '', sending: false, lastSize: null };
+  term.attachCustomKeyEventHandler((e) => {
+    // Let the panel's own hotkeys — and the tab strip's ⌘W/⌘D — through instead
+    // of sending them to the shell.
+    if (e.type === 'keydown' && (hotkey(e) || tabHotkey(e))) return false;
+    // xterm.js sends a bare CR for Shift+Enter, which an agent TUI takes as
+    // "submit". Send ESC CR (Meta+Enter) instead — what a terminal set up for
+    // Claude Code sends, and what claude, codex and readline read as a newline.
+    // Every event of the chord is swallowed so xterm never adds its own CR.
+    if (isShiftEnter(e)) {
+      if (e.type === 'keydown' && pane.id) { pane.queue += SHIFT_ENTER; flushInput(pane); }
+      return false;
+    }
+    return true;
+  });
   try { fit.fit(); } catch (_) { /* not mounted */ }
   return pane;
 }
@@ -505,6 +515,12 @@ function openNewSessionMenu(repoId, anchor) {
 // ---- hotkeys ----
 // Recognized in one place so the document listener and every xterm's custom
 // key handler agree on what the panel owns. Returns the action, or null.
+// Shift+Enter alone (no Ctrl/Alt/Meta), and not mid-IME-composition.
+const SHIFT_ENTER = '\x1b\r';
+function isShiftEnter(e) {
+  return e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
+}
+
 function hotkey(e) {
   const backquote = e.code === 'Backquote' || e.key === '`' || e.key === '~';
   if (e.ctrlKey && !e.metaKey && !e.altKey && backquote) return e.shiftKey ? 'new' : 'toggle';
