@@ -172,10 +172,11 @@ function startupLine(kind: Kind, sid: string, command?: string): string | null {
 // Does this write leave a half-typed line in the input box? The last
 // line-ending (Enter), Ctrl-C or Ctrl-U clears it; any printable character
 // after that starts one. Escape sequences (arrow keys, focus reports, the
-// bracketed-paste markers) are skipped — the text inside a paste still counts.
+// bracketed-paste markers, Meta+Enter) are skipped — the text inside a paste still counts.
 function draftAfter(prev: boolean, data: string): boolean {
+  // `s` so ESC CR — Shift+Enter, a newline inside the input box — is skipped too.
   // eslint-disable-next-line no-control-regex -- skipping escape sequences is the point
-  const plain = data.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)/g, '');
+  const plain = data.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)/gs, '');
   let draft = prev;
   for (const ch of plain) {
     if (ch === '\r' || ch === '\n' || ch === '\x03' || ch === '\x15') draft = false;

@@ -78,6 +78,7 @@ test('terminal: draft tracking — typing starts one, Enter / Ctrl-C / Ctrl-U cl
   assert.strictEqual(terminal.draftAfter(false, '\x1b[I'), false, 'a focus report is not a draft');
   assert.strictEqual(terminal.draftAfter(false, '\x1b[200~pasted\x1b[201~'), true, 'pasted text is');
   assert.strictEqual(terminal.draftAfter(false, 'line\rmore'), true, 'text after the last Enter is');
+  assert.strictEqual(terminal.draftAfter(true, '\x1b\r'), true, 'a Shift+Enter newline (ESC CR) keeps the draft');
 });
 
 test('terminal: input restarts the output tail a notice reads, and sets the draft flag', async () => {
