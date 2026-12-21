@@ -44,6 +44,7 @@ static with **no build step** (see Conventions).
 | `server/desktop.ts` | Desktop hand-offs for the workspace quick actions: reveal a checkout in the OS file manager, or open it in the user's IDE (see "Workspace quick actions"). |
 | `server/scripts.ts` | Reads a checkout's `package.json` scripts and the package manager that runs them, and turns a script *name* into a command line (see "Package scripts"). Runs nothing itself. |
 | `server/skills.ts` | Agent skills: finds the `SKILL.md` folders a checkout and the home folder have (`.claude/skills`, `.agents/skills`, `.codex/skills`), and adds the instructions of each skill a prompt names with `/name` to the framed prompt (see "Skills"). Reads files only. |
+| `server/voice.ts` | Voice Input plugin: runs whisper.cpp (`whisper-cli`) on a recording the board sends, finds the engine and the models in `PLOYD_DATA_DIR/models`, and downloads a model from a fixed catalog (see "Voice Input"). |
 | `server/gitActions.ts` | Quick git actions behind the workspace header's **Git** button: a closed allowlist of ops (fetch / pull `--ff-only` / push / commit-all / stash / stash pop) with fixed argv, the checkout's status (porcelain v2), and a per-checkout lock (see "Quick git actions"). |
 | `server/sessionAgents.ts` | The user's own terminal-session agents (`Settings.sessionAgents`): sanitizing the list, the id → command lookup, and the PATH check behind the picker's "not found" mark (see "Terminal sessions"). Runs nothing itself. |
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
@@ -74,6 +75,7 @@ static with **no build step** (see Conventions).
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash) and the ⌘K "Git: …" commands. |
+| `public/features/voice.js` | Voice Input plugin: the mic button on the task composers (records, encodes a 16 kHz WAV, inserts the transcript at the caret) and the plugin's Settings card. |
 | `public/features/pr-list.js` | GitHub plugin: the workspace's "Pull requests" modal (every open PR, filter, and one PR's conversation panel). |
 | `public/features/pr-review.js` | GitHub plugin: the conversation panel (threads, comments, Reply / Resolve / Fix with agent / Spawn card, the Comment composer) as `createPanel`, the drawer's "Pull request" section, plus the unresolved-thread counts the card chip, list row and sidebar read. |
 | `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
@@ -886,6 +888,35 @@ it hides itself again for a checkout with no scripts.
   and `renderPluginState()`; the session itself is spawned through `terminal.openSession`,
   the shared "mount the pane, size it, POST, put the view back on failure" path that
   `newSession` also uses.
+
+## Voice Input: dictate a task
+
+An **installable plugin** (`voice` in `server/plugins.ts`). It puts a mic button
+on the New Task, Home and follow-up composers. Click to record, click again to
+stop; Escape cancels. The text goes in at the caret.
+
+- **Speech-to-text runs on this machine.** The board records with the Web Audio
+  API, encodes a 16 kHz mono WAV (`public/features/voice.js`) and posts it to
+  `POST /api/voice/transcribe`. `server/voice.ts` writes it to a 0600 temp file,
+  runs `whisper-cli -m <model> -f <file> -l <lang> -nt -np` through `execFile`,
+  deletes the file and returns the text. The browser's Web Speech API is not used
+  on purpose: Chrome sends the audio to Google (invariant #4), and Electron has no
+  speech service.
+- **What the user installs.** The engine (`brew install whisper-cpp`, found on
+  PATH, in the Homebrew folders or at `$PLOYD_WHISPER_BIN`) and a ggml model.
+  The plugin's Settings card downloads one from a fixed `MODELS` catalog into
+  `PLOYD_DATA_DIR/models` (temp name, then rename). A request names a model id,
+  never a URL. That download is the feature's only network call.
+- **Request values are allowlisted.** `voiceModel` must be a catalog id and
+  `voiceLanguage` must match `^(auto|[a-z]{2,3})$` (`PATCH /api/settings` 400s
+  otherwise). The body must be a RIFF/WAVE file of at most 20 MB. One
+  transcription runs at a time (409 while busy). Every route 400s while the plugin
+  is uninstalled.
+- **Electron.** The window's session grants `media` only to the app's own origin
+  and only for audio. The macOS build carries `NSMicrophoneUsageDescription` and
+  the `com.apple.security.device.audio-input` entitlement; the hardened runtime
+  blocks the mic without it. In a browser, `getUserMedia` needs a secure context,
+  so the mic works on `127.0.0.1`/`localhost` but not over plain-HTTP LAN access.
 
 ## Quick git actions: the workspace's Git button
 

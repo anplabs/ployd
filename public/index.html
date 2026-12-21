@@ -355,6 +355,7 @@
               <textarea id="home-prompt" rows="3" aria-label="Task prompt"
                         placeholder="Describe a task exactly as you would tell the agent…"></textarea>
               <div class="composer-bar">
+                <button type="button" class="chip-btn voice-btn hidden" data-voice-for="home-prompt" title="Dictate (speech to text on this machine)" aria-label="Dictate" aria-pressed="false"><span class="i" data-icon="mic"></span><span class="voice-time" aria-hidden="true"></span></button>
                 <span class="sel-chip" title="Project this task runs in">
                   <span class="i" data-icon="folder" aria-hidden="true"></span>
                   <select id="home-repo" aria-label="Project"></select>
@@ -435,6 +436,7 @@
     <div id="timeline" class="timeline"></div>
     <div class="composer">
       <textarea id="followup-input" placeholder="Send a follow-up to this session…" rows="2"></textarea>
+      <button type="button" class="chip-btn voice-btn hidden" data-voice-for="followup-input" title="Dictate (speech to text on this machine)" aria-label="Dictate" aria-pressed="false"><span class="i" data-icon="mic"></span><span class="voice-time" aria-hidden="true"></span></button>
       <button class="btn primary" id="followup-send">Send &amp; Run</button>
     </div>
   </aside>
@@ -486,6 +488,7 @@
         <div class="composer-bar">
           <input type="file" id="task-file-input" multiple hidden />
           <button type="button" class="chip-btn" id="task-add-files" title="Attach files the run can read" aria-label="Attach files"><span class="i" data-icon="paperclip"></span></button>
+          <button type="button" class="chip-btn voice-btn hidden" data-voice-for="task-prompt" title="Dictate (speech to text on this machine)" aria-label="Dictate" aria-pressed="false"><span class="i" data-icon="mic"></span><span class="voice-time" aria-hidden="true"></span></button>
           <span class="chip-sep" aria-hidden="true"></span>
           <span class="sel-chip" title="Agent backend">
             <span class="i" data-icon="bot" aria-hidden="true"></span>

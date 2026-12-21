@@ -133,6 +133,10 @@ export interface Settings {
   // User-defined agent commands the terminal's new-session picker offers after
   // the built-in kinds. Empty by default. See SessionAgent.
   sessionAgents: SessionAgent[];
+  // Voice Input plugin (server/voice.ts): the whisper.cpp model id to use ('' =
+  // the first one installed) and the spoken language ('auto' or an ISO code).
+  voiceModel: string;
+  voiceLanguage: string;
 }
 
 // The redacted, board-facing view of Settings. Omits the raw Linear token and
@@ -172,6 +176,9 @@ export interface PublicSettings {
   // id -> whether that agent's program was found on this machine's PATH, so the
   // picker can mark a missing one. Derived on each read, never stored.
   sessionAgentsFound: Record<string, boolean>;
+  // Voice Input: not secrets, edited in the plugin's Settings card.
+  voiceModel: string;
+  voiceLanguage: string;
 }
 
 // A marketplace plugin as the UI lists it. The full catalog lives in

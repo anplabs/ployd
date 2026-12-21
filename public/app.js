@@ -63,6 +63,7 @@ import { init as initDrawerClose } from './features/drawer-close.js';
 import { init as initDeeplinks } from './features/deeplinks.js';
 import { init as initPrReview } from './features/pr-review.js';
 import { init as initPrList } from './features/pr-list.js';
+import { init as initVoice } from './features/voice.js';
 
 
 // ---------- boot ----------
@@ -188,6 +189,7 @@ initDrawerClose();
 initDeeplinks();
 initPrReview();
 initPrList();
+initVoice();
 
 
 // Reflect the platform's modifier key in the top-bar shortcut hints.

@@ -115,7 +115,8 @@
       "gatekeeperAssess": false,
       "extendInfo": {
         "LSUIElement": false,
-        "NSSupportsAutomaticGraphicsSwitching": true
+        "NSSupportsAutomaticGraphicsSwitching": true,
+        "NSMicrophoneUsageDescription": "Ployd uses the microphone only while you dictate a task. Speech is turned into text on this Mac and is never sent anywhere."
       }
     },
     "dmg": {
