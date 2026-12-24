@@ -1,6 +1,6 @@
 /* Ployd — context-menu. No build step: native ES module. */
 import { agentBadge, api, esc, fmtTokens, hasPermissionBridge, mdInline, mdToHtml, modelClass, toast, tokensOnly, totalTokens } from '../core/api.js';
-import { $, icon, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
+import { $, codeReviewTrigger, icon, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
 import { GRADE_MEANINGS, GROOMING_TARGET_LABEL, orchestrationTaskLinksHtml } from './cards.js';
 import { openDrawer } from './drawer.js';
 import { groomingCoreActions, orchestrationCoreActions, taskContextMenuActions, taskCoreActions } from './permissions.js';
@@ -61,11 +61,16 @@ function renderCodeReview(cr) {
   const link = cr.commentUrl
     ? `<a class="chip" href="${esc(cr.commentUrl)}" target="_blank" rel="noopener">${icon('git-pull-request')} review comment</a>`
     : '';
+  // Who reviewed; absent on verdicts from before the reviewer was configurable.
+  const by = cr.reviewer
+    ? `<span class="chip" title="Reviewed by ${esc(cr.reviewer.agent)}">${esc(cr.reviewer.agent)}${cr.reviewer.model === 'default' ? '' : ` · ${esc(cr.reviewer.model)}`}</span>`
+    : '';
   box.classList.remove('hidden');
   box.innerHTML = `
       <div class="drawer-review-head">
         <span class="tag">CODE REVIEW</span>
         <span class="chip grade g${g}" title="Code review grade ${g}/5">${g}/5 — ${esc(GRADE_MEANINGS[g])}</span>
+        ${by}
         ${link}
       </div>
       ${cr.summary ? `<div class="drawer-review-summary md">${mdToHtml(cr.summary)}</div>` : ''}
@@ -83,7 +88,7 @@ function renderDrawerHead(t) {
   meta.push(`<span class="chip">${esc(t.permissionMode)}</span>`);
   // Only Claude asks before an unapproved tool, so the "asks" chip is Claude-only.
   if (t.promptPermissions && hasPermissionBridge(t)) meta.push(`<span class="chip" title="Asks you to approve otherwise-denied tools">${icon('shield')} asks</span>`);
-  if (t.autoCodeReview) meta.push(`<span class="chip addon-chip" title="A fresh reviewer grades this branch in Code Review when the run finishes (needs an open PR)">${icon('search')} grades on finish</span>`);
+  if (codeReviewTrigger() === 'always' || (codeReviewTrigger() === 'task' && t.autoCodeReview)) meta.push(`<span class="chip addon-chip" title="A fresh reviewer grades this branch in Code Review when the run finishes (needs an open PR)">${icon('search')} grades on finish</span>`);
   if (t.linearIssue && t.linearIssue.identifier) {
     meta.push(`<a class="chip linear-chip" href="${esc(t.linearIssue.url)}" target="_blank" rel="noopener" title="Open in Linear">${icon('linear')} ${esc(t.linearIssue.identifier)}</a>`);
   }

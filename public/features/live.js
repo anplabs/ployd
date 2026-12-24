@@ -4,6 +4,7 @@ import { appendAskEvent, finishAsk } from './ask.js';
 import { renderAutonomous, renderPlugins } from './autonomous.js';
 import { renderBoard } from './board.js';
 import { renderDrawerHead, renderGroomingDrawerHead, renderOrchestrationDrawerHead } from './context-menu.js';
+import { renderCodeReviewSettings, syncCodeReviewChips } from './code-review-settings.js';
 import { syncDesktopLabels } from './desktop.js';
 import { closeDrawer } from './drawer.js';
 import { refreshBriefRepoSelect } from './grooming.js';
@@ -85,6 +86,9 @@ function connectSSE() {
         renderRemoteAccess();
       }
       syncCustomModelOptions();
+      // After the custom models, which are options of its model picker too.
+      renderCodeReviewSettings();
+      syncCodeReviewChips();
       // The resource-monitor toggle starts/stops the polling loop and the chip.
       syncResourceMonitor();
       // The default IDE names the header/modal buttons, so re-label on change.

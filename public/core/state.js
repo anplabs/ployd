@@ -16,7 +16,7 @@ const state = {
   addons: [],       // catalog of optional task behaviors (from /api/addons)
   personas: [],     // catalog of expert personas (from /api/personas)
   plugins: [],      // marketplace catalog (from /api/plugins)
-  settings: { notifications: true, sounds: true, maxParallelSessions: 3, installedPlugins: [], mergeStrategy: 'merge', minMergeGrade: 4, remoteAccess: false, remoteAccessConfigured: false, customModels: [], isolateMcpServers: true, sessionMemoryMb: 'auto', sessionMemoryAutoMb: 0, sessionAgents: [], sessionAgentsFound: {} }, // user preferences (from /api/settings)
+  settings: { notifications: true, sounds: true, maxParallelSessions: 3, installedPlugins: [], mergeStrategy: 'merge', minMergeGrade: 4, codeReview: null, remoteAccess: false, remoteAccessConfigured: false, customModels: [], isolateMcpServers: true, sessionMemoryMb: 'auto', sessionMemoryAutoMb: 0, sessionAgents: [], sessionAgentsFound: {} }, // user preferences (from /api/settings)
   filters: { search: '' }, // board filters (free-text only — repo scope comes from state.view)
   // { mode: 'super' } | { mode: 'workspace', repoId, worktreeId? }. `worktreeId`
   // scopes the board to one worktree workspace (features/worktrees.js); absent
@@ -130,6 +130,9 @@ const COLUMN_OF_STATUS = {
 // and shows a spinner + stop button instead. A Code Review pass is a live child
 // too (a fresh read-only reviewer session), so it counts here.
 const isLive = (t) => t.status === 'running' || t.status === 'code_review';
+// When the Code Review stage runs: 'off' | 'task' (each task opts in) | 'always'
+// (Settings → Code Review). 'task' until the settings have loaded.
+const codeReviewTrigger = () => state.settings.codeReview?.trigger || 'task';
 const isGroomingLive = (g) => g.status === 'running';
 const isOrchestrationLive = (o) => o.status === 'running';
 
@@ -145,4 +148,4 @@ const MOD = IS_MAC ? '⌘' : 'Ctrl';
 // into templates directly, never through esc(). No emojis in the UI.
 const icon = (name, opts) => (window.ploydIcons ? window.ploydIcons.svg(name, opts) : '');
 
-export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, scopePath, scopedWorktree, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state, withOrder, worktreeById };
+export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, codeReviewTrigger, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, scopePath, scopedWorktree, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state, withOrder, worktreeById };

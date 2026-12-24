@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 
+import * as reviewSettings from './reviewSettings';
 import type { Db, Grooming, LogEvent, Orchestration, Repo, Settings, Task, UsageEntry } from './types';
 
 // When embedded in Electron the packaged app dir is read-only, so the main
@@ -44,6 +45,8 @@ const DEFAULT_SETTINGS: Settings = {
   // Autonomous Mode only merges work the Code Review stage graded 4 ("mergeable,
   // only nits") or better; anything below is left in `validation` for the human.
   minMergeGrade: 4,
+  // Opt-in per task, reviewed by Claude (server/reviewSettings.ts).
+  codeReview: { ...reviewSettings.DEFAULTS },
   // Off by default, like the other opt-in GitHub behaviors here.
   assignPrToSelf: false,
   // Remote access is OFF by default: the server binds 127.0.0.1 only and needs
@@ -102,6 +105,8 @@ if (!Array.isArray(db.orchestrations)) db.orchestrations = [];
 const hadInstalledPlugins = Array.isArray(db.settings?.installedPlugins);
 const hadLinearToken = !!(db.settings?.linearApiToken || '').trim();
 db.settings = Object.assign({ ...DEFAULT_SETTINGS }, db.settings || {});
+// The backfill above is shallow, so complete the nested object on its own.
+db.settings.codeReview = reviewSettings.sanitize(db.settings.codeReview);
 // Migrate: users who configured Linear before the marketplace existed keep it
 // installed, so their "From Linear" button doesn't silently disappear.
 if (!hadInstalledPlugins) db.settings.installedPlugins = hadLinearToken ? ['linear'] : [];

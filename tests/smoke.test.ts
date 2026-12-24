@@ -2247,7 +2247,7 @@ test('reviewer: parseVerdict recovers the sentinel payload, falls back to a fenc
 
 test('claude adapter: reviewArgs is read-only + gh-comment only, never resumed and never bridged', () => {
   const claude = require('../server/agents/claude');
-  const args: string[] = claude.reviewArgs({ model: 'sonnet', agent: 'claude' });
+  const args: string[] = claude.reviewArgs({ model: 'sonnet', postComment: true });
   const allow = args[args.indexOf('--allowedTools') + 1];
   assert.ok(args.includes('-p') && args.includes('stream-json'), 'a headless streaming run like every other session');
   assert.strictEqual(args[args.indexOf('--model') + 1], 'sonnet', 'the task model is used');
@@ -2260,13 +2260,9 @@ test('claude adapter: reviewArgs is read-only + gh-comment only, never resumed a
   assert.ok(!args.includes('--resume'), 'a code review is always a fresh, unbiased session');
   assert.ok(!args.includes('--permission-prompt-tool'), 'no interactive bridge — the allow-list is the boundary');
   assert.ok(!args.includes('--mcp-config'), 'and no MCP servers at all');
-  // Every task is reviewed by Claude, whatever backend implemented it, so another
-  // backend's model name must not leak into `claude --model`.
-  assert.ok(!claude.reviewArgs({ model: 'gpt-5.6-sol', agent: 'codex' }).includes('--model'), 'a codex model falls back to the CLI default');
-  assert.ok(!claude.reviewArgs({ model: 'grok-build', agent: 'grok' }).includes('--model'), 'a grok model falls back to the CLI default');
-  // A Claude task's own model is still honored, including when `agent` predates the field.
-  assert.ok(claude.reviewArgs({ model: 'opus', agent: 'claude' }).includes('opus'), 'a claude model is used');
-  assert.ok(claude.reviewArgs({ model: 'opus' }).includes('opus'), 'an unset agent is treated as claude');
+  assert.ok(!claude.reviewArgs({ model: 'default', postComment: true }).includes('--model'), 'the account default passes no --model');
+  const silent: string[] = claude.reviewArgs({ model: 'sonnet', postComment: false });
+  assert.ok(!silent.join(' ').includes('gh pr comment'), 'with comments off the reviewer is not even allowed to post one');
 });
 
 test('reviewer: applyVerdict writes a well-formed codeReview onto the task', () => {
@@ -2363,6 +2359,37 @@ test('autonomous: the code-review gate merges a passing grade, parks a low one, 
     autonomous._reset();
     autonomous._setDeps(null);
     store.db.settings.minMergeGrade = prevGrade;
+    restore();
+  }
+});
+
+test('autonomous: with Code Review off, ungraded work is left for the human, never merged', async () => {
+  const autonomous = require('../server/autonomous');
+  const bus = require('../server/bus');
+  const store = require('../server/store');
+  const task = mkTask('cgo1', 'ready', 'repoA', { codeReview: null });
+  const restore = withStore([task], 10);
+  const prev = store.db.settings.codeReview;
+  store.db.settings.codeReview = { ...prev, trigger: 'off' };
+  const calls: string[] = [];
+  autonomous._setDeps({
+    dispatch: async (t: { status: string }) => { t.status = 'running'; },
+    codeReview: async () => { calls.push('review'); },
+    checkPr: async () => ({ status: 'green', pr: { number: 1 } }),
+    merge: async () => { calls.push('merge'); return { ok: true }; },
+    removeWorktree: async () => {},
+  });
+  try {
+    await autonomous.start({ repoId: 'repoA', budgetUsd: 100 });
+    task.status = 'validation';
+    bus.broadcast({ type: 'task', task });
+    await tick();
+    assert.deepStrictEqual(calls, [], 'neither reviewed nor merged');
+    assert.strictEqual(task.status, 'validation');
+  } finally {
+    autonomous._reset();
+    autonomous._setDeps(null);
+    store.db.settings.codeReview = prev;
     restore();
   }
 });

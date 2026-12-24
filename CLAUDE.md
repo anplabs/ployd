@@ -50,6 +50,7 @@ static with **no build step** (see Conventions).
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
 | `server/github.ts` | `gh` CLI integration: read-only lookup of a task's pull request, its merge-safety check, the merge itself, and the `mergeable/<n>` grade label. |
 | `server/reviewer.ts` | Meta-prompt + verdict parser for the **Code Review** stage (see "Code Review" below). |
+| `server/reviewSettings.ts` | The Code Review stage's settings (`Settings.codeReview`): defaults, validation, whether a run is reviewed, and which backend and model reviews it. Pure; imports no store. |
 | `server/githubReview.ts` | GitHub plugin: a PR's conversation (review threads via `gh api graphql`, conversation comments and review bodies via `gh pr view`), the unresolved-thread count, and the reply / resolve / unresolve / comment / label writes; also the repo's PR list, its checks and labels, and its task-linking by branch. Pure parsers, the validators and the agent prompts live here too. Takes `(cwd, prNumber)`, never a task, so a PR with no card reuses it (see "GitHub plugin: PR conversations"). |
 | `server/pr-threads.ts` | GitHub plugin: the in-memory unresolved-thread count per Validation task, fed by `pr-refresh.ts`'s sweep and broadcast as `pr-threads` on change. |
 | `server/pr-refresh.ts` | Background sweep that keeps validation-column tasks' PR status current (broadcasts a `pr` bus event on change) so a PR merged/closed outside Ployd shows up without opening the task. |
@@ -80,6 +81,7 @@ static with **no build step** (see Conventions).
 | `public/features/pr-panel.js` | GitHub plugin: the pull request panel docked right of the work area (`#pr-panel`): the PR list, its filter controls, and one PR's conversation (see "The pull request panel"). |
 | `public/features/pr-filters.js` | GitHub plugin: what the panel's filters and sorts mean. Pure functions with no DOM and no imports, so the tests load it directly. |
 | `public/features/pr-review.js` | GitHub plugin: the conversation panel (PR facts, labels, checks, threads, comments, Reply / Resolve / Fix with agent / Create card, the Comment composer) as `createPanel`, the drawer's "Pull request" section, plus the unresolved-thread counts the card chip, list row and sidebar read. |
+| `public/features/code-review-settings.js` | Settings → Code Review, and hiding the per-task Code Review chips when the setting makes them moot. |
 | `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
@@ -189,10 +191,11 @@ byte-for-byte the old pipe spawn. Spec: `docs/specs/detached-runner.md`.
 
 ## Code Review: grading the branch before a human looks at it
 
-The stage is **opt-in per task**: `task.autoCodeReview` (a checkbox in New Task, off
+By default the stage is **opt-in per task**: `task.autoCodeReview` (a checkbox in New Task, off
 by default, editable via `PATCH`) is what lets a finished run flow on into
 `code_review`. A task without it goes straight to `validation` — the stage costs one
-extra short read-only session, so nothing pays for it unasked. Autonomous Mode forces
+extra short read-only session, so nothing pays for it unasked. `Settings.codeReview.trigger` can also turn it off or on for every task (see
+"Configuring the stage" below). Autonomous Mode forces
 the flag on for the tasks it dispatches (`dispatchOne`), since it can only merge graded
 work.
 
@@ -211,10 +214,10 @@ always reviews.
   review pass would resume the reviewer instead.
 - **The prompt + parser** live in `server/reviewer.ts` (the single source of truth,
   like `groomer.ts` is for grooming): a fresh independent reviewer, read-only on the
-  code, that reads the full diff plus surrounding code, posts **one** PR comment with
-  `gh pr comment`, and closes its turn with `{ grade, summary, blockers, commentUrl }`
-  between the `@@PLOYD_REVIEW_*@@` sentinels. `reviewArgs` (in
-  `server/agents/claude.ts`) allows only the research tools plus `git status` and
+  code, that reads the full diff plus surrounding code, posts **one** PR comment (or hands
+  it back, see below), and closes its turn with `{ grade, summary, blockers, commentUrl }`
+  between the `@@PLOYD_REVIEW_*@@` sentinels. `reviewArgs` in
+  `server/agents/claude.ts` allows only the research tools plus `git status` and
   `gh pr view/diff/comment` — never `Write`/`Edit`, never `--resume`, never the
   permission bridge, so anything else is auto-denied by the headless run.
 - **The grade** is `1..5`: **1** must not be merged, **2** still not mergeable but
@@ -222,7 +225,7 @@ always reviews.
   **5** good to go. It is recorded in two places — `task.codeReview` (rendered as a
   chip on the card and a verdict block in the drawer) and a `mergeable/<n>` **PR
   label** written by the *server* (`github.setMergeableLabel`, which creates the label
-  if missing and removes the other four grades). The agent owns the comment, the
+  if missing and removes the other four grades). The agent writes the comment, the
   server owns the label; the reviewer is deliberately not given `gh pr edit`/`gh label`.
 - **However it ends** — verdict, unparsable output, failure, or a user stop — the card
   lands in `validation`, never `failed`: the implementation succeeded and the human
@@ -232,9 +235,37 @@ always reviews.
   back on the next code review. A code-review run doesn't go through `dispatch`, so it
   never clears its own verdict.
 
+**Configuring the stage.** `Settings.codeReview` (Settings → Code Review) is app-wide.
+`server/reviewSettings.ts` owns it: `PATCH /api/settings { codeReview }` merges a
+partial object and answers `400` for an invalid value. The defaults are the stage as it
+was before it was configurable, down to the exact prompt.
+
+- `trigger`: `task` (default, the per-task flag decides), `always`, or `off`. Off also
+  refuses the manual route (`409`) and hides the empty column. **Off never loosens a
+  merge:** Autonomous Mode settles an ungraded task with
+  `left-in-validation:code-review-off`.
+- `agent` + `model`: the reviewer's backend, or `task` for the one that implemented the
+  task. `model: 'task'` carries the task's model over only when the backend is the same.
+  Changing `agent` resets the model. The run's tokens go to the reviewer's model, and
+  `task.resolvedModel` keeps naming the implementing one.
+- `strategy` (`quick` | `standard` | `deep`, `STRATEGY_STEPS` in `reviewer.ts`) and
+  `instructions` (at most 4,000 characters) only change the prompt.
+- `postComment` / `labelPr`: what is written on the PR. With `postComment` off, Claude
+  is not given `gh pr comment` at all.
+
+**Who posts the comment.** Claude can be allowed single `gh` commands, so it posts its
+own. Codex and Grok review in a read-only sandbox, which has no network
+(`AgentAdapter.reviewerHasGh` is false): they read the change with local git, return the
+review between `@@PLOYD_COMMENT_*@@` markers, and `runner.postReviewComment` posts it.
+Don't give them the network instead: on Codex that means a sandbox that can write.
+Their result event carries no text, so the runner joins `NormalizedEvent.message`.
+
+A reviewer CLI that can't be started leaves the card in `validation`, like any other
+review that ends without a verdict.
+
 **Starting one by hand.** `POST /api/tasks/:id/code-review` is the manual equivalent
 (the board's `Code Review` action, and dropping a card on the Code Review column):
-`404` unknown task, `409` while a run is live, `409 Code Review needs an open pull
+`404` unknown task, `409` while a run is live or the stage is off, `409 Code Review needs an open pull
 request`, `409` at the parallel-session cap. There is no way to fake the status —
 `PATCH /api/tasks/:id` accepts only `backlog | ready | validation | done | failed`.
 

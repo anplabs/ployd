@@ -105,6 +105,7 @@ function paletteCommands() {
       ]
       : []),
     { label: 'Settings', hint: 'Notifications, sounds, Linear key', icon: 'settings', kbd: `${MOD},`, run: () => openSettingsModal() },
+    { label: 'Code Review Settings', hint: 'When it runs, which provider and model, and how it reviews', icon: 'search', run: () => openSettingsModal('code-review') },
     { label: 'Toggle Theme', hint: `Currently ${THEME_LABEL[currentTheme()]} — set it in Settings → Appearance`, icon: 'sun-moon', run: () => cycleTheme() },
     { label: 'Next Color Theme', hint: `Currently ${PALETTE_LABEL[currentPalette()]} — pick one in Settings → Appearance`, icon: 'palette', run: () => cyclePalette() },
     { label: 'Toggle Layout', hint: `Currently ${LAYOUT_LABEL[currentLayout()]} — switch between the project sidebar and the classic board`, icon: 'panel-left', run: () => toggleLayout() },

@@ -94,8 +94,12 @@ function accumulate(task: Task, entries: UsageEntry[]): void {
 // Called from runner.ts's `result` handler for every live dispatched run.
 // Extends the task with a per-model cumulative breakdown and appends one
 // immutable ledger row per model to data/usage.ndjson.
-function applyResult(task: Task, event: Record<string, unknown>): void {
-  const entries = entriesFromResult(task, 'run', event);
+//
+// `model` names the model that ran when it isn't the task's own (a Code Review),
+// for a backend whose result doesn't say.
+function applyResult(task: Task, event: Record<string, unknown>, model?: string): void {
+  const source = model ? { ...task, model, resolvedModel: model } : task;
+  const entries = entriesFromResult(source, 'run', event);
   accumulate(task, entries);
   for (const e of entries) store.appendUsage(e);
 }

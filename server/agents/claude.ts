@@ -261,27 +261,25 @@ function groomArgs(grooming: Pick<Grooming, 'model' | 'sessionId'>, resume = fal
 }
 
 // What a Code Review session needs on top of the read-only research set: the
-// branch's own state, the pull request's view/diff, and posting its one review
-// comment. Deliberately NO `gh pr edit` / `gh label` — the grade label is the
+// branch's own state, the pull request's view/diff, and (REVIEW_COMMENT_TOOL, only
+// when Settings asks for a comment) posting its one review comment. Deliberately NO `gh pr edit` / `gh label` — the grade label is the
 // server's to write (github.setMergeableLabel), not the reviewer's.
 const REVIEW_TOOLS = [
   'Bash(git status:*)',
   'Bash(gh pr view:*)',
   'Bash(gh pr diff:*)',
-  'Bash(gh pr comment:*)',
 ];
+const REVIEW_COMMENT_TOOL = 'Bash(gh pr comment:*)';
 
 // Args for a Code Review session (see server/reviewer.ts + runner.codeReview): a
 // fresh, read-only reviewer of the task's branch. Never `--resume` (the whole
 // point is an unbiased second pair of eyes), never a write tool, and never the
 // interactive permission bridge — anything outside the allow-list is auto-denied
 // by the headless run, which is exactly the guarantee we want.
-function reviewArgs(task: Pick<Task, 'model' | 'agent'>): string[] {
+function reviewArgs({ model, postComment }: { model: string; postComment: boolean }): string[] {
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
-  // The reviewer always runs on Claude, so a Codex or Grok task's model name is
-  // not a valid `--model` here — those fall back to the CLI's default model.
-  if (task.model && task.model !== 'default' && (task.agent || 'claude') === 'claude') args.push('--model', task.model);
-  args.push('--allowedTools', mergeAllowedTools(RESEARCH_TOOLS, REVIEW_TOOLS));
+  if (model && model !== 'default') args.push('--model', model);
+  args.push('--allowedTools', mergeAllowedTools(RESEARCH_TOOLS, REVIEW_TOOLS, postComment ? REVIEW_COMMENT_TOOL : ''));
   args.push(...mcpIsolationArgs());
   return args;
 }
@@ -382,6 +380,8 @@ export const ClaudeAdapter: AgentAdapter = {
   childEnv: buildTaskEnv,
   buildArgs,
   groomArgs,
+  reviewArgs,
+  reviewerHasGh: true,
   parseLine,
 };
 

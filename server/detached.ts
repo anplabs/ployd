@@ -43,6 +43,8 @@ export interface RunRecord {
   tempFiles: string[];
   // Code Review only: the implementing session id to restore on the task.
   implementationSessionId?: string | null;
+  // Code Review only: the model it was started with (it need not be the task's).
+  model?: string;
   // Set when the user stops the run, so a stop just before a restart is still a stop.
   stopped?: boolean;
   startedAt: string;

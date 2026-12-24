@@ -16,7 +16,7 @@ const customModels = () => state.settings.customModels || [];
 // options stay in the HTML; we only manage the ones we tag data-custom, and
 // preserve the current selection across a rebuild.
 function syncCustomModelOptions() {
-  for (const sel of document.querySelectorAll('#task-model, #home-model, #brief-model, #linear-model, #repo-settings-model, #repo-settings-groom-model')) {
+  for (const sel of document.querySelectorAll('#task-model, #home-model, #brief-model, #linear-model, #repo-settings-model, #repo-settings-groom-model, #setting-cr-model')) {
     const keep = sel.value;
     for (const opt of [...sel.querySelectorAll('option[data-custom]')]) opt.remove();
     for (const m of customModels()) {

@@ -132,6 +132,18 @@ function groomArgs(grooming: Pick<Grooming, 'model' | 'sessionId'>, resume = fal
   return args;
 }
 
+// Args for a Code Review session: fresh, read-only, and `dontAsk` so anything
+// Grok doesn't already treat as read-only is denied. Its built-in read-only set
+// covers `git diff/log/show/status`, so the shell tool needs no `--allow` rule.
+// The read-only sandbox blocks the network for commands, so the reviewer can't
+// reach `gh` and the server posts its comment (reviewerHasGh below).
+function reviewArgs({ model }: { model: string }): string[] {
+  const args = [...STREAM_ARGS];
+  if (model && model !== 'default') args.push('-m', model);
+  args.push('--tools', `${RESEARCH_TOOLS},run_terminal_cmd`, '--permission-mode', 'dontAsk', '--sandbox', 'read-only');
+  return args;
+}
+
 /**
  * Hand the prompt to Grok. Its headless mode does not read piped stdin (verified
  * — see the header), so the prompt has to arrive as an argument. We write it to a
@@ -198,11 +210,9 @@ function resultFrom(event: Record<string, any>, isError: boolean): NormalizedRes
     numTurns: typeof event.num_turns === 'number' ? event.num_turns : null,
     durationMs: null, // Grok's end event carries no duration
     // Grok streams the response as `text` deltas and repeats none of it on `end`.
-    // Reassembling it would mean holding per-run state in this module-level
+    // Reassembling it here would mean holding per-run state in this module-level
     // adapter, which several concurrent runs share — so, like the Codex adapter,
-    // the result carries no text. Nothing that runs on Grok needs it: dispatch
-    // only reads errorReason, and grooming / code review / ask / memory (the
-    // flows that parse result text) always run on Claude.
+    // each chunk is handed on as `message` and the runner puts them together.
     text: '',
     errorReason: isError ? (typeof event.message === 'string' ? event.message : null) : null,
     usageEvent: event,
@@ -210,7 +220,7 @@ function resultFrom(event: Record<string, any>, isError: boolean): NormalizedRes
 }
 
 // Normalize one line of `grok --output-format streaming-json`. Only `end` and
-// `error` carry result semantics; text/thought/max_turns_reached/auto_compact_*
+// `error` carry result semantics; `text` is also handed on as `message`; thought/max_turns_reached/auto_compact_*
 // are logged verbatim for the timeline and drive nothing.
 function parseLine(line: string): NormalizedEvent | null {
   if (!line.trim()) return null;
@@ -225,6 +235,9 @@ function parseLine(line: string): NormalizedEvent | null {
 
   const out: NormalizedEvent = { log: event };
   switch (event.type) {
+    case 'text':
+      if (typeof event.data === 'string') out.message = { text: event.data, delta: true };
+      break;
     case 'end':
       // The one event that is both the session identity and the result: Grok
       // reports its session id only here, at the end of the run.
@@ -249,8 +262,10 @@ export const GrokAdapter: AgentAdapter = {
   childEnv,
   buildArgs,
   groomArgs,
+  reviewArgs,
+  reviewerHasGh: false,
   promptArgs,
   parseLine,
 };
 
-export { GROK_BIN, RESEARCH_TOOLS, buildArgs, groomArgs, childEnv, parseLine, promptArgs, permissionArgs, allowArgs };
+export { GROK_BIN, RESEARCH_TOOLS, buildArgs, groomArgs, reviewArgs, childEnv, parseLine, promptArgs, permissionArgs, allowArgs };

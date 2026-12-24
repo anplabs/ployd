@@ -1,5 +1,5 @@
 /* Ployd — board. No build step: native ES module. */
-import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
+import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, codeReviewTrigger, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
 import { renderCard, renderGroomingCard, renderOrchestrationCard } from './cards.js';
 import { onDrop } from './dnd.js';
 import { boardViewMode, renderListView } from './list-view.js';
@@ -104,6 +104,9 @@ function renderBoard() {
       .filter((t) => COLUMN_OF_STATUS[t.status] === col.key)
       .filter(taskMatchesFilters)
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    // With the stage off nothing can enter this column; keep it only for a
+    // review that was already running.
+    if (col.key === 'code_review' && codeReviewTrigger() === 'off' && !tasks.length) continue;
 
     // The running column's count doubles as a live view of the parallel-session
     // cap (dispatched runs + grooming share the same claude-process budget —
