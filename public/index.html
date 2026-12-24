@@ -244,7 +244,8 @@
     <div class="modal-box">
       <h2><span class="i" data-icon="bot"></span> Autonomous Mode</h2>
       <p class="field-hint" id="autonomous-modal-repo"></p>
-      <p class="field-hint">Ployd will drive every <strong>Ready</strong> task in this workspace end-to-end — dispatch each run (which plans, builds, tests, self-reviews, and opens a PR), then have a fresh reviewer grade the branch 1–5 in <strong>Code Review</strong> and, once the PR is green and the grade meets the minimum set in Settings → Git, merge it and move the task to Done — until the budget is spent. You can start it with an empty queue: it stands by and picks up each task the moment it lands in Ready. Runs are unattended: tool-permission prompts are turned off for them, so make sure each task is configured to run without a human.</p>
+      <p class="field-hint">Ployd will drive every <strong>Ready</strong> task in this workspace end-to-end — dispatch each run (which plans, builds, tests, self-reviews, and opens a PR), then have a fresh reviewer grade the branch 1–5 in <strong>Code Review</strong> and, once the PR is green and the grade meets the minimum set in Settings → Code Review, merge it and move the task to Done — until the budget is spent. You can start it with an empty queue: it stands by and picks up each task the moment it lands in Ready. Runs are unattended: tool-permission prompts are turned off for them, so make sure each task is configured to run without a human.</p>
+      <p class="field-hint hidden" id="autonomous-review-off"><strong>Code Review is off in Settings.</strong> Nothing will be merged: tasks without a grade stay in Validation.</p>
       <label>Budget cap (USD)
         <input id="autonomous-budget" type="number" min="0.5" max="1000" step="0.5" value="10" />
         <span class="field-hint">New tasks stop being picked up once this total spend is reached; in-flight runs still finish.</span>
@@ -590,7 +591,7 @@
         </label>
         <div id="task-addon-list" class="opt-chip-group"></div>
         <label class="opt-chip" id="task-auto-code-review-chip"
-               title="After the run lands, a separate read-only reviewer session reads the diff, posts one review comment on the pull request, and grades it 1-5. Needs an open PR; costs one extra short session.">
+               title="After the run lands, a separate read-only reviewer session reads the diff and grades it 1-5. Needs an open PR; costs one extra short session. Set the reviewer up in Settings → Code Review.">
           <input type="checkbox" id="task-auto-code-review" />
           <span class="i" data-icon="search" aria-hidden="true"></span>Code Review
         </label>
@@ -974,6 +975,9 @@
           <button class="settings-nav-item" data-section="git">
             <span class="i" data-icon="git-branch"></span><span>Git</span>
           </button>
+          <button class="settings-nav-item" data-section="code-review">
+            <span class="i" data-icon="search"></span><span>Code Review</span>
+          </button>
           <button class="settings-nav-item" data-section="models">
             <span class="i" data-icon="cpu"></span><span>Models</span>
           </button>
@@ -1287,12 +1291,138 @@
                     </select>
                   </div>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section hidden" data-section="code-review">
+            <div class="settings-intro">
+              <p>After a run finishes, a separate read-only session reviews its branch and grades it 1–5. The branch
+                needs an open pull request. Each review costs one extra session.</p>
+            </div>
+            <div class="settings-group">
+              <div class="settings-group-head">
+                <h3 class="settings-group-title">When it runs</h3>
+              </div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-trigger">Review finished tasks</label>
+                    <p class="settings-row-desc">"Tasks that ask for it" uses the <strong>Code Review</strong> option in New Task. You can also start a review from a card, unless this is off.</p>
+                    <p class="settings-row-desc warn hidden" id="setting-cr-off-note"><span class="i" data-icon="triangle-alert"></span>
+                      <span>Autonomous Mode merges only graded work, so while this is off it leaves ungraded tasks in Validation.</span></p>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="setting-cr-trigger">
+                      <option value="task">Tasks that ask for it</option>
+                      <option value="always">Every task</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-subsections" id="setting-cr-options">
+            <div class="settings-group">
+              <div class="settings-group-head">
+                <h3 class="settings-group-title">Reviewer</h3>
+                <p class="settings-group-desc">Changes apply to the next review.</p>
+              </div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-agent">Provider</label>
+                    <p class="settings-row-desc">Runs on that CLI's subscription login. A different provider from the one that wrote the code gives a more independent opinion.</p>
+                    <p class="settings-row-desc warn hidden" id="setting-cr-agent-missing"><span class="i" data-icon="triangle-alert"></span> <span></span></p>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="setting-cr-agent">
+                      <option value="claude">Claude Code</option>
+                      <option value="codex">OpenAI Codex</option>
+                      <option value="grok">xAI Grok</option>
+                      <option value="task">Same as the task</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-model">Model</label>
+                    <p class="settings-row-desc" id="setting-cr-model-desc"></p>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="setting-cr-model">
+                      <option value="task">Same as the task</option>
+                      <option value="default">Account default</option>
+                      <option value="sonnet" data-agent="claude">Sonnet</option>
+                      <option value="opus" data-agent="claude">Opus</option>
+                      <option value="haiku" data-agent="claude">Haiku</option>
+                      <option value="fable" data-agent="claude">Fable</option>
+                      <option value="gpt-5.6-sol" data-agent="codex">GPT-5.6 Sol</option>
+                      <option value="gpt-5.6-terra" data-agent="codex">GPT-5.6 Terra</option>
+                      <option value="gpt-5.6-luna" data-agent="codex">GPT-5.6 Luna</option>
+                      <option value="grok-build" data-agent="grok">Grok Build</option>
+                      <option value="grok-4.5" data-agent="grok">Grok 4.5</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-strategy">Strategy</label>
+                    <p class="settings-row-desc" id="setting-cr-strategy-desc"></p>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="setting-cr-strategy">
+                      <option value="quick">Quick</option>
+                      <option value="standard">Standard</option>
+                      <option value="deep">Deep</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="settings-row settings-row-stack">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-instructions">Extra instructions</label>
+                    <p class="settings-row-desc">Added to every review, for example what to focus on or what to ignore.</p>
+                  </div>
+                  <textarea id="setting-cr-instructions" rows="4" maxlength="4000" placeholder="e.g. Treat a missing database migration as a blocker. Ignore formatting."></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <div class="settings-group-head">
+                <h3 class="settings-group-title">On the pull request</h3>
+              </div>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-comment">Post the review as a comment</label>
+                    <p class="settings-row-desc">Off keeps the review inside Ployd: the grade, summary and blockers stay on the card.</p>
+                  </div>
+                  <div class="settings-row-control">
+                    <input type="checkbox" class="switch" role="switch" id="setting-cr-comment" />
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label class="settings-row-label" for="setting-cr-label">Label it with the grade</label>
+                    <p class="settings-row-desc">Adds <code>mergeable/&lt;n&gt;</code>.</p>
+                  </div>
+                  <div class="settings-row-control">
+                    <input type="checkbox" class="switch" role="switch" id="setting-cr-label" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            </div>
+            <div class="settings-group">
+              <div class="settings-group-head">
+                <h3 class="settings-group-title">Merging</h3>
+              </div>
+              <div class="settings-card">
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <label class="settings-row-label" for="setting-min-merge-grade">Minimum code review grade</label>
-                    <p class="settings-row-desc">The <strong>Code Review</strong> stage grades each branch 1–5 and labels
-                      its PR <code>mergeable/&lt;n&gt;</code>. Autonomous Mode merges only at or above this grade and
-                      leaves the rest in <strong>Validation</strong> for you.</p>
+                    <p class="settings-row-desc">Autonomous Mode merges only at or above this grade and leaves the rest in
+                      <strong>Validation</strong> for you.</p>
                   </div>
                   <div class="settings-row-control">
                     <select id="setting-min-merge-grade">

@@ -461,6 +461,12 @@ async function resolveReviewPass(task: Task): Promise<void> {
 async function mergeFlow(task: Task): Promise<void> {
   if (!session) return;
   if (!task.codeReview) {
+    if (db.settings.codeReview.trigger === 'off') {
+      // Turning reviews off must not turn into merging ungraded work.
+      session.settled.add(task.id);
+      emit('left-in-validation:code-review-off');
+      return;
+    }
     if (!session.codeReviewed.has(task.id)) {
       // Not graded yet — review it, then come back through onBus.
       await startCodeReview(task);

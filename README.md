@@ -121,7 +121,9 @@ the background when the window is closed.
 4. **Code Review** — opt in per task ("grade the branch when it finishes") and a
    successful run with an open PR flows into **Code Review**: a fresh, read-only
    reviewer agent grades the branch 1–5, comments on the PR, and the server labels it
-   `mergeable/<n>`. Without it the run goes straight to Validation.
+   `mergeable/<n>`. Without it the run goes straight to Validation. **Settings → Code
+   Review** picks when it runs (per task, always, off), the provider and model, how deep it
+   goes, your own instructions, and what it writes on the PR.
 5. **Validation** — the card lands in **Validation** with its grade for you to accept;
    failures show there with a red badge. Click any card for the full session timeline
    and final cost/turns.

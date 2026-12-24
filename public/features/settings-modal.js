@@ -2,6 +2,7 @@
 import { api, esc, toast } from '../core/api.js';
 import { $, icon, state } from '../core/state.js';
 import { renderPlugins } from './autonomous.js';
+import { renderCodeReviewSettings } from './code-review-settings.js';
 import { editorById, editors, loadDesktop, syncDesktopLabels } from './desktop.js';
 import { renderCustomModels } from './models.js';
 import { renderRemoteAccess } from './remote.js';
@@ -71,6 +72,7 @@ function openSettingsModal(section) {
   $('#setting-theme').value = currentTheme();
   $('#setting-palette').value = currentPalette();
   $('#setting-layout').value = currentLayout();
+  renderCodeReviewSettings();
   renderEditorSetting();
   renderSessionAgentsSetting();
   renderPlugins();

@@ -41,6 +41,28 @@ export interface SessionAgent {
   command: string;
 }
 
+// How the Code Review stage behaves, app-wide (Settings → Code Review). Validated
+// and interpreted by server/reviewSettings.ts.
+export interface CodeReviewSettings {
+  // When a finished run is reviewed: never (the stage is off, by hand too), only
+  // when the task opted in (Task.autoCodeReview), or always.
+  trigger: 'off' | 'task' | 'always';
+  // Which backend reviews. 'task' = the one that implemented the task.
+  agent: TaskAgent | 'task';
+  // A model of that backend, 'default' (its account default), or 'task' (the
+  // task's own model when the same backend implemented it, else the default).
+  model: string;
+  // How much the reviewer reads: the diff only, the diff in context, or every
+  // caller too (see STRATEGY_STEPS in server/reviewer.ts).
+  strategy: 'quick' | 'standard' | 'deep';
+  // The user's own guidance, appended to the reviewer's prompt.
+  instructions: string;
+  // Whether the review is posted as a comment on the pull request.
+  postComment: boolean;
+  // Whether the grade is written to the pull request as a `mergeable/<n>` label.
+  labelPr: boolean;
+}
+
 export interface Settings {
   notifications: boolean;
   sounds: boolean;
@@ -71,6 +93,8 @@ export interface Settings {
   // The lowest Code Review grade (1..5, see Task.codeReview) Autonomous Mode will
   // merge. A graded-below-this task is left in `validation` for the human instead.
   minMergeGrade: number;
+  // The Code Review stage: when it runs, who reviews and how.
+  codeReview: CodeReviewSettings;
   // When on, the "Create a Pull Request at the end" add-on (server/addons.ts)
   // assigns the PR it opens to the logged-in `gh` user (`--assignee @me`).
   // Off by default like the other opt-in GitHub behaviors above.
@@ -154,6 +178,7 @@ export interface PublicSettings {
   mergeStrategy: MergeStrategy;
   autoResolveConflicts: boolean;
   minMergeGrade: number;
+  codeReview: CodeReviewSettings;
   assignPrToSelf: boolean;
   // Whether LAN remote access is enabled, and whether a token exists — never the
   // raw token itself (that only flows over the localhost-only GET /api/remote-access).
@@ -449,9 +474,11 @@ export interface TaskCodeReview {
   grade: number;
   summary: string;
   blockers: string[];
-  // The `gh pr comment` URL the reviewer reported, when it reported one.
+  // The review comment on the PR, when one was posted.
   commentUrl: string | null;
   reviewedAt: string;
+  // Who reviewed. Absent on verdicts from before the reviewer was configurable.
+  reviewer?: { agent: TaskAgent; model: string };
 }
 
 export interface Task {
@@ -737,6 +764,8 @@ export interface PrInfo {
   state: string;
   isDraft: boolean;
   updatedAt: string | null;
+  // The branch it merges into, when `gh` reported it.
+  base?: string;
 }
 
 // How safe a task's PR is to merge, as github.classifyPrCheck decides it:

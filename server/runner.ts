@@ -11,7 +11,9 @@ import { broadcast } from './bus';
 import * as groomer from './groomer';
 import * as orchestrator from './orchestrator';
 import * as reviewer from './reviewer';
+import * as reviewSettings from './reviewSettings';
 import * as github from './github';
+import * as githubReview from './githubReview';
 import * as git from './git';
 import { askPrompt } from './ask';
 import * as memory from './memory';
@@ -23,9 +25,9 @@ import * as grok from './agents/grok';
 import { ClaudeAdapter } from './agents/claude';
 import { CodexAdapter } from './agents/codex';
 import { GrokAdapter } from './agents/grok';
-import type { AgentAdapter, NormalizedResult, PromptDelivery } from './agents/types';
+import type { AgentAdapter, NormalizedEvent, NormalizedResult, PromptDelivery } from './agents/types';
 import type { GroomSpec } from './groomer';
-import type { AskSession, Grooming, LogEvent, Orchestration, PrInfo, Task, TaskAgent } from './types';
+import type { AskSession, Grooming, LogEvent, Orchestration, PrInfo, Task, TaskAgent, TaskCodeReview } from './types';
 
 // The registered agent backends, keyed by Task.agent. Claude is the default and
 // the historical behavior; codex drives the OpenAI Codex CLI and grok the xAI
@@ -154,6 +156,8 @@ interface ExitInfo {
   // exited without ever emitting one — e.g. a crash or a launch failure).
   sawResult: NormalizedResult | null;
   stderrTail: string;
+  // The model the stream itself reported, when the backend reports one.
+  model: string | null;
   // A failure reason to use instead of "<cli> exited with code N" when there is
   // no exit code to quote (a detached run that died without a result).
   fallbackError?: string;
@@ -170,6 +174,11 @@ interface LaunchOpts {
   workDir: string;
   prompt: string;
   promptEvent: LogEvent;
+  // The model this run is on, when it isn't the record's own (a Code Review may
+  // use another one). Decides the child's environment (custom-model vars).
+  model?: string;
+  // Where the record lands if the CLI can't be started at all. Default 'failed'.
+  launchFailedStatus?: 'validation';
   // How to persist + broadcast the record after a field change (emitTask for
   // tasks, emitGrooming for grooming cards). Typed loosely so both fit; launch
   // narrows it to its own record type.
@@ -190,7 +199,7 @@ interface LaunchOpts {
   // Set by the run types that may be detached (dispatch, codeReview): what a
   // later server needs to finish the run from its record alone. Only acted on
   // when Settings.detachedRuns is on and the platform supports it.
-  detach?: { kind: RunKind; implementationSessionId?: string | null };
+  detach?: { kind: RunKind; implementationSessionId?: string | null; model?: string };
 }
 
 // Whether a run that CAN be detached should be, right now.
@@ -204,6 +213,10 @@ function detachedEnabled(): boolean {
 interface StreamState {
   sawResult: NormalizedResult | null;
   stderrTail: string;
+  // The agent's text so far, from backends that stream it instead of repeating
+  // it on the result (NormalizedEvent.message). Only the end is kept.
+  text: string;
+  model: string | null;
   openSubagents: Set<string>;
   // Set whenever a line changed the record (and so asked for a save). A detached
   // run flushes db.json before moving its read offset past such a line.
@@ -217,6 +230,19 @@ interface Stream {
   replay: (line: string) => void;
 }
 
+// The final message is what gets parsed, and it is far shorter than this.
+const MAX_TEXT = 200_000;
+
+// The session facts a line carries, kept the same way live and on a replay.
+function collect(st: StreamState, norm: NormalizedEvent): void {
+  if (norm.session && norm.session.model) st.model = norm.session.model;
+  if (norm.message) {
+    const sep = norm.message.delta || !st.text ? '' : '\n\n';
+    st.text = (st.text + sep + norm.message.text).slice(-MAX_TEXT);
+  }
+  if (norm.result) st.sawResult = norm.result.text ? norm.result : { ...norm.result, text: st.text };
+}
+
 function streamInto<T extends SessionRecord>(
   rec: T,
   adapter: AgentAdapter,
@@ -224,7 +250,7 @@ function streamInto<T extends SessionRecord>(
   onResult: ((event: Record<string, unknown>) => void) | undefined,
   trackSession: boolean,
 ): Stream {
-  const st: StreamState = { sawResult: null, stderrTail: '', openSubagents: new Set(), dirty: false };
+  const st: StreamState = { sawResult: null, stderrTail: '', text: '', model: null, openSubagents: new Set(), dirty: false };
   const changed = (): void => {
     st.dirty = true;
     emit(rec);
@@ -234,11 +260,14 @@ function streamInto<T extends SessionRecord>(
     line(line: string): void {
       const norm = adapter.parseLine(line);
       if (!norm) return;
+      collect(st, norm);
 
       // Keep hot record fields in sync with the session stream.
       if (norm.session) {
-        if (trackSession) rec.sessionId = norm.session.sessionId || rec.sessionId;
-        rec.resolvedModel = norm.session.model || rec.resolvedModel;
+        if (trackSession) {
+          rec.sessionId = norm.session.sessionId || rec.sessionId;
+          rec.resolvedModel = norm.session.model || rec.resolvedModel;
+        }
         changed();
       }
       if (norm.subagentsOpened) {
@@ -257,7 +286,6 @@ function streamInto<T extends SessionRecord>(
         }
       }
       if (norm.result) {
-        st.sawResult = norm.result;
         rec.costUsd = (rec.costUsd || 0) + (norm.result.costUsd || 0);
         rec.numTurns = norm.result.numTurns;
         rec.durationMs = norm.result.durationMs;
@@ -276,9 +304,9 @@ function streamInto<T extends SessionRecord>(
     replay(line: string): void {
       const norm = adapter.parseLine(line);
       if (!norm) return;
+      collect(st, norm);
       for (const id of norm.subagentsOpened || []) st.openSubagents.add(id);
       for (const id of norm.subagentsClosed || []) st.openSubagents.delete(id);
-      if (norm.result) st.sawResult = norm.result;
     },
   };
 }
@@ -322,7 +350,7 @@ function launch<T extends SessionRecord>(rec: T, opts: LaunchOpts): T {
   try {
     child = spawnCompat(adapter.bin, delivery ? [...args, ...delivery.args] : args, {
       cwd: workDir,
-      env: adapter.childEnv(rec.model),
+      env: adapter.childEnv(opts.model ?? rec.model),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
   } catch (e) {
@@ -350,7 +378,7 @@ function launch<T extends SessionRecord>(rec: T, opts: LaunchOpts): T {
     // The child never started, so nothing will read the prompt file. ('exit' may
     // or may not follow an 'error'; cleanupPrompt is idempotent either way.)
     cleanupPrompt();
-    failLaunch(rec, adapter, err, emit);
+    failLaunch(rec, adapter, err, emit, opts.launchFailedStatus);
   });
 
   child.on('exit', (code, signal) => {
@@ -360,7 +388,7 @@ function launch<T extends SessionRecord>(rec: T, opts: LaunchOpts): T {
     permissions.rejectForTask(rec.id, 'Run ended');
     rec.finishedAt = now();
     rec.activeSubagents = 0;
-    resolveExit({ code, signal, stopped: !!child.wasStopped, sawResult: stream.st.sawResult, stderrTail: stream.st.stderrTail });
+    resolveExit({ code, signal, stopped: !!child.wasStopped, sawResult: stream.st.sawResult, stderrTail: stream.st.stderrTail, model: stream.st.model });
     emit(rec);
   });
 
@@ -368,9 +396,9 @@ function launch<T extends SessionRecord>(rec: T, opts: LaunchOpts): T {
 }
 
 // The child could not be started at all (e.g. the CLI is not installed).
-function failLaunch(rec: SessionRecord, adapter: AgentAdapter, err: Error, emit: (rec: any) => void): void {
-  rec.status = 'failed';
-  rec.lastOutcome = 'error';
+function failLaunch(rec: SessionRecord, adapter: AgentAdapter, err: Error, emit: (rec: any) => void, status?: 'validation'): void {
+  rec.status = status || 'failed';
+  rec.lastOutcome = status ? 'review-error' : 'error';
   rec.lastError = `Failed to launch ${adapter.label}: ${err.message}`;
   rec.finishedAt = now();
   rec.activeSubagents = 0;
@@ -455,6 +483,7 @@ function watchRun<T extends SessionRecord>(
         stopped: !!runRec.stopped,
         sawResult: stream.st.sawResult,
         stderrTail: stream.st.stderrTail,
+        model: stream.st.model,
         fallbackError,
       });
       emit(rec);
@@ -529,7 +558,7 @@ function launchDetached<T extends SessionRecord>(
     fds.push(errFd);
     child = spawnCompat(adapter.bin, delivery ? [...args, ...delivery.args] : args, {
       cwd: workDir,
-      env: adapter.childEnv(rec.model),
+      env: adapter.childEnv(opts.model ?? rec.model),
       stdio: [inFd === null ? 'ignore' : inFd, outFd, errFd],
       detached: true,
     });
@@ -560,6 +589,7 @@ function launchDetached<T extends SessionRecord>(
     errOffset: 0,
     tempFiles: (delivery && delivery.tempFiles) || [],
     implementationSessionId: opts.detach!.implementationSessionId ?? null,
+    model: opts.detach!.model,
     stopped: false,
     startedAt: now(),
   };
@@ -581,7 +611,7 @@ function launchDetached<T extends SessionRecord>(
     running.delete(rec.id);
     cleanupPrompt();
     detached.removeRun(runRec);
-    failLaunch(rec, adapter, err, emit);
+    failLaunch(rec, adapter, err, emit, opts.launchFailedStatus);
   });
   // While this server is still the parent it does see the exit; it then reads
   // what's left of the output and settles the run exactly as reattach would.
@@ -669,8 +699,9 @@ function distillMemory(task: Task): void {
  *   - `trackSession: false` keeps task.sessionId pointing at the implementing
  *     session (follow-ups and Autonomous Mode's review pass resume that one),
  *   - the args carry no `--resume`, no write tool and no permission bridge
- *     (see reviewArgs in server/agents/claude.ts), and
- *   - it always runs on Claude, like grooming and the queen do.
+ *     (see reviewArgs in each adapter), and
+ *   - its backend and model come from Settings.codeReview, not from the task
+ *     (server/reviewSettings.ts).
  *
  * However it ends, the card lands in `validation`: the implementation work
  * already succeeded and a human still has to validate it, so a failed, stopped
@@ -681,7 +712,9 @@ function distillMemory(task: Task): void {
 function codeReview(task: Task, pr: PrInfo): Task {
   if (running.has(task.id)) throw new Error('Task is already running');
 
-  const adapter = ClaudeAdapter;
+  const cfg = db.settings.codeReview;
+  const who = reviewSettings.reviewerFor(task, cfg);
+  const adapter = adapterFor(who.agent);
   // Restored in resolveExit: launch() must not leave the review's session id on
   // the task even though we let it stream through the same record.
   const implementationSessionId = task.sessionId;
@@ -694,28 +727,40 @@ function codeReview(task: Task, pr: PrInfo): Task {
   task.activeSubagents = 0;
   emitTask(task);
 
-  const prompt = reviewer.metaPrompt(task, pr);
+  const prompt = reviewer.metaPrompt(task, pr, {
+    strategy: cfg.strategy,
+    instructions: cfg.instructions,
+    postComment: cfg.postComment,
+    hasGh: adapter.reviewerHasGh,
+  });
 
   return launch(task, {
     adapter,
-    args: claude.reviewArgs(task),
+    args: adapter.reviewArgs({ model: who.model, postComment: cfg.postComment }),
+    model: who.model,
+    launchFailedStatus: 'validation',
     workDir: task.worktreePath || task.repoPath,
     prompt,
     promptEvent: { type: 'prompt', text: prompt, codeReview: true, run: task.runCount },
     emit: emitTask,
     trackSession: false,
-    onResult: (event) => usage.applyResult(task, event),
-    resolveExit: codeReviewExit(task, implementationSessionId),
-    detach: { kind: 'codeReview', implementationSessionId },
+    onResult: (event) => usage.applyResult(task, event, who.model),
+    resolveExit: codeReviewExit(task, implementationSessionId, who),
+    detach: { kind: 'codeReview', implementationSessionId, model: who.model },
   });
 }
 
 // How a Code Review run settles the task. A factory rather than a closure in
 // codeReview() so a server that restarted mid-review can rebuild it from the
 // run record alone (see reattachAll).
-function codeReviewExit(task: Task, implementationSessionId: string | null): (info: ExitInfo) => void {
-  const adapter = ClaudeAdapter;
-  return ({ code, signal, stopped, sawResult, stderrTail, fallbackError }) => {
+function codeReviewExit(
+  task: Task,
+  implementationSessionId: string | null,
+  who: { agent: TaskAgent; model: string },
+): (info: ExitInfo) => void {
+  const adapter = adapterFor(who.agent);
+  return ({ code, signal, stopped, sawResult, stderrTail, model, fallbackError }) => {
+    const cfg = db.settings.codeReview;
     task.sessionId = implementationSessionId;
     // Whatever happened, the human validates from here — never `failed`.
     task.status = 'validation';
@@ -728,7 +773,7 @@ function codeReviewExit(task: Task, implementationSessionId: string | null): (in
     const succeeded = sawResult && !sawResult.isError;
     const verdict = succeeded ? reviewer.parseVerdict(sawResult.text) : null;
     if (verdict) {
-      reviewer.applyVerdict(task, verdict);
+      const written = reviewer.applyVerdict(task, verdict, { agent: who.agent, model: model || who.model });
       task.lastOutcome = 'reviewed';
       record(task, {
         type: 'proc',
@@ -736,11 +781,18 @@ function codeReviewExit(task: Task, implementationSessionId: string | null): (in
       });
       // Best-effort: the grade lives on the task regardless of whether GitHub
       // accepted the label.
-      github.setMergeableLabel(task, verdict.grade)
-        .then((res) => {
-          if (!res.ok) record(task, { type: 'proc', text: `Could not label the PR (${res.reason})` });
-        })
-        .catch((e) => console.warn('[reviewer] failed to label the PR:', (e as Error).message));
+      if (cfg.labelPr) {
+        github.setMergeableLabel(task, verdict.grade)
+          .then((res) => {
+            if (!res.ok) record(task, { type: 'proc', text: `Could not label the PR (${res.reason})` });
+          })
+          .catch((e) => console.warn('[reviewer] failed to label the PR:', (e as Error).message));
+      }
+      // A reviewer without `gh` handed its comment back for the server to post.
+      if (cfg.postComment && !adapter.reviewerHasGh) {
+        postReviewComment(task, written, reviewer.parseComment(sawResult!.text))
+          .catch((e) => console.warn('[reviewer] failed to comment on the PR:', (e as Error).message));
+      }
     } else if (succeeded) {
       task.lastOutcome = 'reviewed';
       record(task, { type: 'proc', text: 'Code review finished but produced no readable grade — left ungraded' });
@@ -756,21 +808,44 @@ function codeReviewExit(task: Task, implementationSessionId: string | null): (in
   };
 }
 
+// Post a review the reviewer could not post itself, and link it from the verdict.
+// Best-effort, like the label: the verdict is on the task either way.
+async function postReviewComment(task: Task, verdict: TaskCodeReview, body: string | null): Promise<void> {
+  if (!body) {
+    record(task, { type: 'proc', text: 'The reviewer returned no comment to post on the PR' });
+    return;
+  }
+  const { pr, reason } = await github.prForTask(task);
+  const res = pr
+    ? await githubReview.commentOnPr(task.worktreePath || task.repoPath, pr.number, body)
+    : { ok: false, reason };
+  if (!res.ok) {
+    record(task, { type: 'proc', text: `Could not post the review on the PR (${res.reason})` });
+    return;
+  }
+  // `verdict` is the object on the task unless a newer run replaced it.
+  if ('url' in res && res.url && task.codeReview === verdict) {
+    verdict.commentUrl = res.url;
+    emitTask(task);
+  }
+}
+
 /**
  * Best-effort auto-entry into the Code Review stage, kicked off right after a run
  * lands successfully (see dispatch's resolveExit, next to maybeDistill which it
  * is modeled on).
  *
- * This is OPT-IN per task (`task.autoCodeReview`, off by default): the stage costs
- * one extra short read-only session, so a task only flows into `code_review` when
- * it was configured to. Everything else — the flag off, no branch, no PR, a closed
+ * By default this is OPT-IN per task (`task.autoCodeReview`, off by default): the
+ * stage costs one extra short read-only session, so a task only flows into
+ * `code_review` when it was configured to. Settings.codeReview.trigger can turn
+ * the stage off, or on for every task. Everything else — the flag off, no branch, no PR, a closed
  * PR, the parallel-session cap already reached, a `gh` lookup that failed — simply
  * leaves the task in `validation`, which is where it was already parked. Nothing
  * here is ever retried, and the manual `POST /api/tasks/:id/code-review` route
  * bypasses all of it (an explicit request always reviews).
  */
 function maybeCodeReview(task: Task): void {
-  if (!task.autoCodeReview) return; // not configured to be graded — validation it is
+  if (!reviewSettings.autoReviews(task, db.settings.codeReview)) return; // not to be graded — validation it is
   // A card sharing a worktree workspace commits on the workspace branch, whose
   // PR belongs to the workspace, not to this card (docs/specs/worktree-workspaces.md).
   if (task.worktreeId && !task.useWorktree) return;
@@ -948,9 +1023,9 @@ function reattachAll(): { reattached: string[]; finished: string[] } {
     }
 
     const isReview = runRec.kind === 'codeReview';
-    const adapter = isReview ? ClaudeAdapter : adapterFor(runRec.agent || task.agent);
+    const adapter = adapterFor(runRec.agent || (isReview ? 'claude' : task.agent));
     const base = isReview
-      ? codeReviewExit(task, runRec.implementationSessionId ?? null)
+      ? codeReviewExit(task, runRec.implementationSessionId ?? null, { agent: adapter.id, model: runRec.model || 'default' })
       : dispatchExit(task, adapter);
     const resolveExit = (info: ExitInfo): void => {
       base(info);
@@ -959,7 +1034,7 @@ function reattachAll(): { reattached: string[]; finished: string[] } {
       if (task.status !== 'running' && task.status !== 'code_review') task.resolvingConflicts = false;
     };
 
-    const stream = streamInto(task, adapter, emitTask, (event) => usage.applyResult(task, event), !isReview);
+    const stream = streamInto(task, adapter, emitTask, (event) => usage.applyResult(task, event, isReview ? runRec.model : undefined), !isReview);
     for (const line of detached.readHandled(runRec.stdoutPath, runRec.offset)) stream.replay(line);
     stream.st.stderrTail = detached.readTail(runRec.stderrPath, runRec.errOffset);
     task.activeSubagents = stream.st.openSubagents.size;

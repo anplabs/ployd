@@ -16,6 +16,7 @@ import type { AskSession, Task, Attachment, CustomModel, SessionAgent, Grooming,
 import { suggestModel } from './models';
 import * as git from './git';
 import * as runner from './runner';
+import * as reviewSettings from './reviewSettings';
 import * as attachments from './attachments';
 import * as addons from './addons';
 import * as permissions from './permissions';
@@ -316,6 +317,7 @@ function publicSettings(): PublicSettings {
     mergeStrategy: db.settings.mergeStrategy,
     autoResolveConflicts: !!db.settings.autoResolveConflicts,
     minMergeGrade: db.settings.minMergeGrade,
+    codeReview: db.settings.codeReview,
     assignPrToSelf: !!db.settings.assignPrToSelf,
     remoteAccess: !!db.settings.remoteAccess,
     // Derived boolean only — the raw token never leaves the localhost-only
@@ -688,6 +690,12 @@ app.patch('/api/settings', (req: Request, res: Response) => {
       return err(res, 400, 'minMergeGrade must be a whole number between 1 and 5');
     }
     db.settings.minMergeGrade = grade;
+  }
+  // The Code Review stage. A partial object: only the keys sent change.
+  if ('codeReview' in req.body) {
+    const merged = reviewSettings.merge(db.settings.codeReview, req.body.codeReview);
+    if ('error' in merged) return err(res, 400, merged.error);
+    db.settings.codeReview = merged.settings;
   }
   // Whether a spawned session inherits the user's own MCP servers. On by default;
   // turning it off is the escape hatch for a workflow that needs them (see
@@ -2373,6 +2381,7 @@ app.post('/api/tasks/:id/code-review', async (req: Request, res: Response) => {
   const task = getTask(req.params.id);
   if (!task) return err(res, 404, 'Task not found');
   if (runner.isRunning(task.id)) return err(res, 409, 'Task is already running');
+  if (db.settings.codeReview.trigger === 'off') return err(res, 409, 'Code Review is turned off in Settings');
   if (worktrees.sharesWorktree(task)) return err(res, 409, SHARED_PR_MESSAGE);
   const { pr } = await github.prForTask(task);
   if (!pr || pr.state !== 'open') return err(res, 409, 'Code Review needs an open pull request');

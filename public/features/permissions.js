@@ -1,6 +1,6 @@
 /* Ployd — permissions. No build step: native ES module. */
 import { api, esc, hasPermissionBridge, toast } from '../core/api.js';
-import { $, icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state } from '../core/state.js';
+import { $, codeReviewTrigger, icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state } from '../core/state.js';
 import { renderBoard } from './board.js';
 import { moveToDone } from './dnd.js';
 import { closeDrawer } from './drawer.js';
@@ -135,9 +135,9 @@ function taskCoreActions(t) {
     // A fresh reviewer session over the branch — needs an open PR to comment on,
     // which the server enforces (409) rather than the board guessing. A card
     // sharing a worktree has no PR of its own (the worktree owns it).
-    if (t.branch && !sharesWorktree(t)) {
+    if (t.branch && !sharesWorktree(t) && codeReviewTrigger() !== 'off') {
       actions.push({ id: 'code-review', label: 'Code Review', icon: 'search', cls: 'ghost',
-        title: 'Grade this branch with a fresh read-only reviewer and comment on its PR',
+        title: 'Grade this branch with a fresh read-only reviewer',
         run: () => api('POST', `/api/tasks/${t.id}/code-review`) });
     }
     actions.push({ id: 'edit', label: 'Edit', icon: 'pencil', cls: 'ghost',

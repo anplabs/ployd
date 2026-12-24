@@ -746,10 +746,12 @@ function unresolveThread(cwd: string, threadId: string): Promise<WriteResult> {
   return graphqlStdin(cwd, UNRESOLVE_MUTATION, { threadId });
 }
 
-async function commentOnPr(cwd: string, prNumber: number, body: string): Promise<WriteResult> {
+async function commentOnPr(cwd: string, prNumber: number, body: string): Promise<WriteResult & { url?: string }> {
   const res = await github.gh(cwd, ['pr', 'comment', String(Math.trunc(prNumber)), '--body-file', '-'], body);
   if (res.err) return { ok: false, reason: github.classifyError(res), message: res.stderr.trim() || undefined };
-  return { ok: true };
+  // `gh` prints the new comment's URL.
+  const url = res.stdout.match(/https:\/\/\S+/)?.[0];
+  return { ok: true, ...(url ? { url } : {}) };
 }
 
 export {

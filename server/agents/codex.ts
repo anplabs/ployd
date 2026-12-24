@@ -82,6 +82,14 @@ function groomArgs(grooming: Pick<Grooming, 'model' | 'sessionId'>, resume = fal
   return ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...model, '-'];
 }
 
+// Args for a Code Review session: fresh, and in the read-only sandbox. That
+// sandbox also has no network, so the reviewer reads the change with local git
+// and the server posts its comment (reviewerHasGh below). Giving it the network
+// would mean a workspace-write sandbox, i.e. a reviewer that can edit the code.
+function reviewArgs({ model }: { model: string }): string[] {
+  return groomArgs({ model, sessionId: null });
+}
+
 // Subscription-only env: strip OPENAI_API_KEY so a run always uses `codex login`
 // (ChatGPT) auth, never a metered API key. The shared base already drops the
 // nested-session markers. Codex has no custom-model env layer (that's a Claude/
@@ -124,8 +132,9 @@ function failedResult(reason: string | null): NormalizedResult {
 }
 
 // Normalize one line of `codex exec --json`. Only the terminal turn events carry
-// result semantics; item.* events (agent messages, command executions, reasoning,
-// non-fatal item errors) are logged verbatim for the timeline but drive nothing.
+// result semantics. Agent messages are also handed on as `message`; every other
+// item.* event (command executions, reasoning, non-fatal item errors) is logged
+// verbatim for the timeline but drives nothing.
 function parseLine(line: string): NormalizedEvent | null {
   if (!line.trim()) return null;
   // The parsed Codex JSONL event. Loosely typed (see claude.ts parseLine); `log`
@@ -139,6 +148,11 @@ function parseLine(line: string): NormalizedEvent | null {
 
   const out: NormalizedEvent = { log: event };
   switch (event.type) {
+    case 'item.completed':
+      if (event.item && event.item.type === 'agent_message' && typeof event.item.text === 'string') {
+        out.message = { text: event.item.text, delta: false };
+      }
+      break;
     case 'thread.started':
       // Codex doesn't echo the model on the session event; resolvedModel stays
       // whatever the task selected (or null for the account default).
@@ -176,7 +190,9 @@ export const CodexAdapter: AgentAdapter = {
   childEnv,
   buildArgs,
   groomArgs,
+  reviewArgs,
+  reviewerHasGh: false,
   parseLine,
 };
 
-export { CODEX_BIN, buildArgs, groomArgs, childEnv, parseLine, sandboxArgs };
+export { CODEX_BIN, buildArgs, groomArgs, reviewArgs, childEnv, parseLine, sandboxArgs };

@@ -53,6 +53,10 @@ export interface NormalizedEvent {
   subagentsOpened?: string[];
   // Candidate ids (tool_result ids) that may close an open subagent.
   subagentsClosed?: string[];
+  // Agent text, from a backend whose result event doesn't repeat the final
+  // message (Codex, Grok). The runner collects it, so a flow that parses the
+  // result (Code Review) can. `delta` marks a chunk that continues the last one.
+  message?: { text: string; delta: boolean };
   // Present only on the terminal result event.
   result?: NormalizedResult;
 }
@@ -86,6 +90,12 @@ export interface AgentAdapter {
   // CLI args for a read-only grooming session. `resume` continues the same
   // session after the developer answers the session's clarifying questions.
   groomArgs(grooming: Pick<Grooming, 'model' | 'sessionId'>, resume?: boolean): string[];
+  // CLI args for a Code Review session (server/reviewer.ts): fresh, read-only on
+  // the repo, never resumed. `postComment` is whether the review goes on the PR.
+  reviewArgs(opts: { model: string; postComment: boolean }): string[];
+  // Whether that session can run `gh` and so posts its own review comment. When
+  // false its sandbox has no network: it hands the text back and the server posts.
+  readonly reviewerHasGh: boolean;
   // How the prompt reaches the child. Omitted by backends that read it from
   // stdin, which is what the runner does by default (Claude, Codex). A backend
   // whose headless mode ignores stdin (Grok) implements this instead: the runner

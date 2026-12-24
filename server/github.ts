@@ -16,7 +16,7 @@ import type { MergeStrategy, PrCheck, PrCheckStatus, PrInfo, Task } from './type
 const GH_TIMEOUT_MS = 30000;
 
 // Fields we ask `gh pr list` to emit; parsePrList expects exactly these.
-const PR_JSON_FIELDS = 'number,url,state,title,isDraft,updatedAt';
+const PR_JSON_FIELDS = 'number,url,state,title,isDraft,updatedAt,baseRefName';
 
 // Fields for the merge-safety lookup (`gh pr view <n> --json ...`); classifyPrCheck
 // expects exactly these. statusCheckRollup is the flattened list of CI check runs.
@@ -85,6 +85,7 @@ function parsePrList(stdout: string): PrInfo | null {
     state: String(pr.state || '').toLowerCase(),
     isDraft: !!pr.isDraft,
     updatedAt: pr.updatedAt || null,
+    ...(typeof pr.baseRefName === 'string' && pr.baseRefName ? { base: pr.baseRefName } : {}),
   };
 }
 

@@ -2293,6 +2293,11 @@ button.gh-label:disabled { cursor: default; opacity: .6; }
 .settings-row-desc:empty { display: none; }
 .settings-row-desc.warn { display: flex; align-items: flex-start; gap: 6px; color: var(--accent); }
 .settings-row-desc.warn .icon { width: 13px; height: 13px; flex: none; margin-top: 2px; }
+.settings-row-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.settings-row-stack .settings-row-text { flex: none; }
+.settings-row-stack textarea { width: 100%; resize: vertical; }
+.settings-subsections { display: flex; flex-direction: column; gap: 28px; transition: opacity .15s; }
+.settings-dimmed { opacity: .55; }
 .settings-mono { font-family: var(--mono); font-size: 11.5px; word-break: break-word; }
 .settings-row-control { flex: none; display: flex; align-items: center; justify-content: flex-end; }
 .settings-row-control select { width: 210px; }
