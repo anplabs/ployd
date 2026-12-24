@@ -73,6 +73,7 @@ static with **no build step** (see Conventions).
 | `public/` | Dependency-free vanilla-JS Kanban UI. No build step — native ES modules (see "The UI module layout"). |
 | `public/app.js` | UI **entry only**: imports the feature modules, calls each one's `init()` in a fixed order, then `boot()`. Don't grow it — new behavior belongs in a feature module. |
 | `public/core/` | What every feature needs: `state.js` (the shared board state, `$`, `icon`, column constants) and `api.js` (`api()`, `toast()`, `esc()`, `lookup()`). Imports nothing from `features/` — it is the bottom of the graph. |
+| `public/core/markdown.js` | GitHub-flavored Markdown to safe HTML for remote text (PR bodies and comments). Pure, so the tests load it directly. |
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash) and the ⌘K "Git: …" commands. |
 | `public/features/voice.js` | Voice Input plugin: the mic button on the task composers (records, encodes a 16 kHz WAV, inserts the transcript at the caret) and the plugin's Settings card. |
@@ -1324,8 +1325,14 @@ on the card. It uses the user's `gh auth login`. Nothing is stored and no token 
   `gh pr edit --add-label`, which splits a name on its commas.
 - **Checks** are read in their own `gh` call (`fetchChecks`), because some tokens can
   read a PR but not its checks. `null` means unknown, never "no checks".
-- **Remote text is escaped.** Every body, path, hunk and login is rendered through
-  `esc()` with `white-space: pre-wrap`. There is no markdown renderer on purpose.
+- **Remote text is escaped, then bodies are formatted.** Every body, path, hunk and
+  login is rendered through `esc()`. `formatBodies` then turns each body (description,
+  comments, reviews) from Markdown into HTML in place with `public/core/markdown.js`.
+  Its `sanitize()` is the security boundary: only allowlisted tags come out, with
+  attributes it writes itself, https-only links, and an image as a link (never an
+  `<img>`, so opening a PR calls no host a comment names). Each body is parsed inside
+  its own element; never splice the result into a template, because its tags may be
+  unbalanced.
   A label color reaches a `style` attribute, so anything but six hex digits is dropped.
 
 ### The pull request panel
