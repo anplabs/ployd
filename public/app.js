@@ -62,7 +62,7 @@ import { init as initElectron } from './features/electron.js';
 import { init as initDrawerClose } from './features/drawer-close.js';
 import { init as initDeeplinks } from './features/deeplinks.js';
 import { init as initPrReview } from './features/pr-review.js';
-import { init as initPrList } from './features/pr-list.js';
+import { init as initPrPanel } from './features/pr-panel.js';
 import { init as initVoice } from './features/voice.js';
 
 
@@ -188,7 +188,7 @@ initElectron();
 initDrawerClose();
 initDeeplinks();
 initPrReview();
-initPrList();
+initPrPanel();
 initVoice();
 
 

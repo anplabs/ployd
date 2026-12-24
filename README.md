@@ -95,6 +95,8 @@ the background when the window is closed.
 - **Follow-ups** — finished tasks keep their session; type in the composer to resume
   with full context.
 - **GitHub PRs in the drawer** — surfaces a task's pull request when there is one.
+- **Pull request panel** (GitHub plugin) — a project's PRs docked next to the board, with labels, checks
+  and filters. Read and answer review comments, or turn one into a card.
 - **MCP server** — while Ployd runs it exposes its board over MCP (Streamable HTTP
   at `/mcp`), so another agent session can list, queue, dispatch, and stop tasks.
 - **Light & dark theming**, native OS notifications, and an inline SVG icon set (no
