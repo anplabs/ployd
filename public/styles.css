@@ -1097,6 +1097,13 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 .sb-wt { display: flex; flex-direction: column; gap: 1px; }
 .sb-wt-row { display: flex; align-items: center; border-radius: var(--radius-sm); border: 1px solid transparent; }
 .sb-wt-row .sb-worktree { flex: 1; padding-left: 4px; }
+/* The name, and under it the branch when the worktree has a name of its own. */
+.sb-wt-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.sb-wt-text .sb-session-label { flex: none; }
+.sb-wt-branch {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.35; color: var(--text-dim);
+}
 .sb-wt-row.active { background: var(--bg-card); border-color: var(--hairline); box-shadow: var(--shadow-sm); }
 .sb-wt-row.active .sb-worktree { color: var(--text); }
 .sb-wt-row.active .sb-worktree:hover { background: transparent; }

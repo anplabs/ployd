@@ -95,6 +95,8 @@ prepared at dispatch, and which branch a card's PR targets.
 - If a workspace already uses the branch, the route answers `409`.
 
 `PATCH /api/repos/:id/worktrees/:wid` with `{ name?, mergeStrategy? }`.
+An empty `name` sets the name back to the branch. The branch and the checkout
+folder never change.
 
 `DELETE /api/repos/:id/worktrees/:wid`:
 
@@ -242,6 +244,11 @@ Each workspace in the sidebar is a tree that you can fold. Under the workspace
 row come its cards and then the terminal sessions open in its checkout. A
 stacked card sits under the card whose branch it was cut from. A "+" on the
 workspace row opens New Task with that workspace as the checkout.
+
+You can rename a workspace at any time: right-click its sidebar row, click the
+pencil in the worktree bar, or use "Rename Worktree" in ⌘K. When the name
+differs from the branch, the sidebar row shows the branch in small text under
+the name.
 
 ## Out of scope
 

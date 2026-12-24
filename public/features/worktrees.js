@@ -117,6 +117,7 @@ function renderWorktreeBar() {
   }
   bar.innerHTML = `
     <span class="worktree-bar-name" title="${esc(wt.path)}">${icon('git-fork')}<strong>${esc(wt.name)}</strong></span>
+    <button class="btn ghost icon" data-wt-action="rename" title="Rename this worktree (the branch keeps its name)" aria-label="Rename this worktree">${icon('pencil')}</button>
     <span class="worktree-bar-branches">
       <span class="chip">${icon('git-branch')} ${esc(wt.branch)}</span>
       ${wt.baseBranch ? `<span class="muted">into</span><span class="chip">${esc(wt.baseBranch)}</span>` : ''}
@@ -492,6 +493,48 @@ async function createWorktree() {
   }
 }
 
+// ---------- renaming ----------
+
+// The name is only Ployd's label: the branch and the checkout folder keep
+// theirs. A dialog rather than a text box in the sidebar row, because the rail
+// is rebuilt on every SSE tick and would drop what is being typed.
+let renaming = null; // { repoId, id } while the dialog is open
+
+function openRenameWorktree(repoId, worktreeId) {
+  const wt = worktreeById(repoId, worktreeId);
+  if (!wt) return;
+  renaming = { repoId, id: wt.id };
+  const input = $('#worktree-rename-name');
+  input.value = wt.name;
+  input.placeholder = wt.branch;
+  $('#worktree-rename-branch').textContent = wt.branch;
+  $('#modal-worktree-rename').classList.remove('hidden');
+  input.focus();
+  input.select();
+}
+
+function closeRenameWorktree() {
+  renaming = null;
+  $('#modal-worktree-rename').classList.add('hidden');
+}
+
+async function saveWorktreeName() {
+  if (!renaming) return;
+  const { repoId, id } = renaming;
+  const btn = $('#worktree-rename-save');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    // The `repos` broadcast redraws every surface that shows the name.
+    await api('PATCH', `/api/repos/${repoId}/worktrees/${id}`, { name: $('#worktree-rename-name').value.trim() });
+    if (renaming?.id === id) closeRenameWorktree();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- actions ----------
 
 // New task stacked on a branch: its own worktree cut from `baseBranch`, and its
@@ -519,6 +562,7 @@ async function runAction(action, btn) {
   const wt = scopedWorktree();
   const repoId = state.view.repoId;
   if (!wt || !repoId) return;
+  if (action === 'rename') { openRenameWorktree(repoId, wt.id); return; }
   const base = `/api/repos/${repoId}/worktrees/${wt.id}`;
   if (action !== 'remove' && wt.missing) { toast(`The checkout of "${wt.name}" no longer exists. Remove the worktree from Ployd.`); return; }
   if (action === 'stack') { openStackedTask(repoId, wt.id, wt.branch); return; }
@@ -582,6 +626,7 @@ function worktreeCommands() {
   const current = scopedWorktree();
   return [
     { label: 'New Worktree', hint: 'A branch in its own checkout, to work on with cards and terminals', icon: 'git-fork', run: () => openNewWorktreeModal(repoId) },
+    ...(current ? [{ label: 'Rename Worktree', hint: current.name, icon: 'pencil', run: () => openRenameWorktree(repoId, current.id) }] : []),
     ...(current ? [{ label: 'Switch to Repo Root', hint: 'Every card of this project', icon: 'folder', run: () => enterWorkspace(repoId, null) }] : []),
     ...repoWorktrees(repoId).filter((w) => w.id !== current?.id).map((w) => ({
       label: `Switch to Worktree ${w.name}`, hint: w.branch, icon: 'git-fork', run: () => enterWorkspace(repoId, w.id),
@@ -654,9 +699,16 @@ export function init() {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); createWorktree(); }
     if (e.key === 'Escape') { e.preventDefault(); closeNewWorktreeModal(); }
   });
+
+  $('#worktree-rename-cancel').addEventListener('click', closeRenameWorktree);
+  $('#worktree-rename-save').addEventListener('click', saveWorktreeName);
+  $('#modal-worktree-rename').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); saveWorktreeName(); }
+    if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeRenameWorktree(); }
+  });
 }
 
 export {
-  closeSwitcherMenu, openNewWorktreeModal, openStackedTask, refreshWorktreePr, renderWorktreeBar,
+  closeSwitcherMenu, openNewWorktreeModal, openRenameWorktree, openStackedTask, refreshWorktreePr, renderWorktreeBar,
   renderWorktreeScope, stackedCards, summarizeRestack, taskInScope, worktreeCommands, worktreeOfTask,
 };
