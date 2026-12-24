@@ -82,6 +82,7 @@ static with **no build step** (see Conventions).
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
 | `public/features/list-view.js` | The board's list view: the same cards as one table grouped by column, sortable, with collapsible groups. Shares `#board` with the Kanban; which one shows is a per-device preference (see "Board and list views"). |
+| `public/features/sidebar-sort.js` | Reordering in the project sidebar: drag, or Alt+↑/↓, moves a row among its siblings only. Knows the `data-sort` markup contract, not what the rows are; `sidebar.js` saves the result. |
 | `public/features/tabs.js` | The work area's tab strip in the sidebar layout — one tab per open project board and per shell session, plus the pinned Super View tab. Owns `#workarea`'s pane visibility (`applyPanes`), so `renderView()` and `focusSession()` both defer to it. No-op in the classic layout (see "The tabbed work area"). |
 | `public/icons.js` | Inline-SVG icon set (Lucide) + a tiny renderer/hydrator. Loaded as a **classic script before the module graph**, so it publishes `window.ploydIcons` rather than exporting. The only source of UI glyphs — no emojis. |
 | `tests/smoke.test.ts` | `node:test` smoke suite, run via `tsx`. |
@@ -653,10 +654,19 @@ Validation column; the Done heading's **Clear** marks every finished card seen.
 It is still **navigation only**: clicking a row opens the same drawer (switching to
 that card's workspace first), right-clicking a task opens the same context menu,
 clicking a project enters that workspace. Nothing there can change a task's state —
-no drag-and-drop, no dispatch — so the board stays the single place work moves. The
+no dispatch, no moving a card — so the board stays the single place work moves. The
 one thing the rail creates is a terminal session, which is not a card. Each Agents
 group and each project's session list is capped at `SIDEBAR_MAX_ROWS` (**5**) rows
 and expands in place past that.
+
+**Its order is yours.** Drag a project, an organization, a worktree or a terminal
+session, or focus the row and press Alt+↑/↓ (`features/sidebar-sort.js`). A row moves
+only among its siblings, never into another project or worktree. The order is saved on
+the server, so every board shows it: `db.repos` (`POST /api/repos/reorder`),
+`Repo.worktrees` (`POST /api/repos/:id/worktrees/reorder`) and the session list in
+`terminal.ts` (`POST /api/terminal/reorder`, kept across a restart). The Agents section
+and the cards under a worktree are not sortable: urgency and the PR stack order them.
+`renderSidebar()` does nothing while a drag is in progress and catches up on `dragend`.
 
 It re-renders off `renderBoard()`, the same choke point the board uses (a no-op in the
 classic layout), plus `focusSession()` and `markSeen()`, preserving its scroll

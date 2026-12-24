@@ -139,7 +139,7 @@ function connectSSE() {
     } else if (msg.type === 'autonomous') {
       state.autonomous = msg.status || null;
       renderAutonomous();
-    } else if (msg.type === 'terminal' || msg.type === 'terminal-removed') {
+    } else if (msg.type === 'terminal' || msg.type === 'terminal-removed' || msg.type === 'terminal-order') {
       // A shell session was opened, changed status, or was dismissed — from
       // this board or another window onto the same server.
       applyTerminalEvent(msg);

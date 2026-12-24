@@ -3895,6 +3895,15 @@ test('terminal: live sessions survive a restart as plain shells with the same id
     });
     const gone = terminal.create({ cwd: dir, repoId: repo.id });
     terminal.close(gone.id); // exited: its tab is red, and it must not come back
+
+    // Reordering moves only the named sessions, among the slots they hold.
+    const order = () => terminal.list().map((s: { id: string }) => s.id);
+    assert.strictEqual(terminal.reorder([script.id, shell.id]), true);
+    assert.deepStrictEqual(order(), [script.id, agent.id, shell.id, custom.id, gone.id]);
+    assert.strictEqual(terminal.reorder([shell.id, 'nope']), false, 'an unknown id is refused');
+    assert.strictEqual(terminal.reorder([shell.id, shell.id]), false, 'so is a repeated one');
+    assert.strictEqual(terminal.reorder([]), false);
+    assert.deepStrictEqual(order(), [script.id, agent.id, shell.id, custom.id, gone.id], 'a refused reorder changes nothing');
     terminal.flushSaved();
 
     const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id).sort();
@@ -3909,6 +3918,7 @@ test('terminal: live sessions survive a restart as plain shells with the same id
 
     const restored = await index._restoreTerminalSessions();
     assert.deepStrictEqual(ids(restored), mine, 'every saved session comes back under its old id');
+    assert.deepStrictEqual(order(), [script.id, agent.id, shell.id, custom.id], 'in the order the user left them');
     const byId = new Map(terminal.list().map((s: { id: string }) => [s.id, s]));
     for (const sid of mine) {
       const s = byId.get(sid) as { kind: string; command?: string; cwd: string; status: string };

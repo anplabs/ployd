@@ -1,16 +1,17 @@
 /* Ployd — sidebar. No build step: native ES module. */
 import { agentBadge, esc, relativeTime } from '../core/api.js';
-import { $, icon, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, state } from '../core/state.js';
+import { $, icon, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, state, withOrder } from '../core/state.js';
 import { openContextMenu, showContextMenu } from './context-menu.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
 import { unresolvedLabel, unresolvedThreads } from './pr-review.js';
 import { openReposModal } from './repos-modal.js';
+import { isSorting, makeTreeSortable } from './sidebar-sort.js';
 import { openTaskModalWith } from './task-modal.js';
 import { activeTabKey } from './tabs.js';
-import { STATUS_LABEL, focusSession, openNewSessionMenu, sessionsForRepo } from './terminal.js';
+import { STATUS_LABEL, focusSession, openNewSessionMenu, reorderSessions, sessionsForRepo } from './terminal.js';
 import { currentLayout } from './theme.js';
-import { enterWorkspace, exitWorkspace, githubAvatarUrl, refreshRepoBranchCard } from './workspaces.js';
-import { openNewWorktreeModal, openRenameWorktree } from './worktrees.js';
+import { enterWorkspace, exitWorkspace, githubAvatarUrl, refreshRepoBranchCard, reorderRepos } from './workspaces.js';
+import { openNewWorktreeModal, openRenameWorktree, reorderWorktrees } from './worktrees.js';
 
 
 // ---------- project sidebar ("sidebar" layout) ----------
@@ -27,7 +28,8 @@ import { openNewWorktreeModal, openRenameWorktree } from './worktrees.js';
 //
 // It is pure navigation — clicking a row opens the drawer, the board or the
 // shell — so nothing here can change a task's state. The only thing it creates
-// is a terminal session. Renders only while the layout is on.
+// is a terminal session, and the only thing it changes is the order of its own
+// projects, worktrees and sessions. Renders only while the layout is on.
 
 // How many rows an Agents group or a project's session list shows before it
 // truncates. The overflow row expands in place, since an Agents group spans
@@ -40,6 +42,9 @@ const expandedGroups = new Set();
 // (collapsed rather than expanded): a group is open until you close it, so
 // grouping never hides a project you could see before.
 const sidebarOrgCollapsed = new Set();
+
+// The tooltip line of every row that can move (features/sidebar-sort.js).
+const REORDER_HINT = 'Drag to reorder, or press Alt+Up / Alt+Down';
 
 const sidebarOn = () => currentLayout() === 'sidebar';
 
@@ -366,7 +371,8 @@ function cardNodeHtml(t, children, depth) {
 function sessionRowHtml(s, activeKey) {
   return `
         <button class="sb-session${activeKey === `session:${s.id}` ? ' active' : ''}" data-session="${esc(s.id)}"
-                title="${esc(`${s.label} — ${STATUS_LABEL[s.status]}\n${s.cwd}`)}">
+                data-sort="session" data-sort-id="${esc(s.id)}" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                title="${esc(`${s.label} — ${STATUS_LABEL[s.status]}\n${s.cwd}\n${REORDER_HINT}`)}">
           <span class="term-dot ${esc(s.status)}"></span>
           <span class="sb-session-label">${esc(s.label)}</span>
           ${s.status === 'exited' ? '<span class="sb-session-note">closed</span>' : ''}
@@ -390,12 +396,13 @@ function worktreesHtml(repoId) {
     const key = `wt:${w.id}`;
     const shownRoots = expandedGroups.has(key) ? roots : roots.slice(0, SIDEBAR_MAX_ROWS);
     return `
-        <div class="sb-wt">
-          <div class="sb-wt-row${onRepo && state.view.worktreeId === w.id ? ' active' : ''}${w.missing ? ' missing' : ''}">
+        <div class="sb-wt" data-sort="worktree" data-sort-id="${esc(w.id)}" data-sort-repo="${esc(repoId)}">
+          <div draggable="true" class="sb-wt-row${onRepo && state.view.worktreeId === w.id ? ' active' : ''}${w.missing ? ' missing' : ''}">
             <button class="sb-wt-twisty" data-worktree-fold="${esc(w.id)}" aria-expanded="${open}"
                     ${hasBody ? '' : 'disabled'} aria-label="${open ? 'Fold' : 'Unfold'} ${esc(w.name)}">${hasBody ? icon(open ? 'chevron-down' : 'chevron-right') : ''}</button>
             <button class="sb-session sb-worktree" data-worktree="${esc(w.id)}" data-worktree-repo="${esc(repoId)}"
-                    title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}${w.missing ? '\nThe checkout no longer exists. Open it to remove it from Ployd.' : ''}`)}">
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}${w.missing ? '\nThe checkout no longer exists. Open it to remove it from Ployd.' : ''}\n${REORDER_HINT}`)}">
               <span class="sb-worktree-icon">${icon(w.missing ? 'triangle-alert' : 'git-fork')}</span>
               <span class="sb-wt-text">
                 <span class="sb-session-label">${esc(w.name)}</span>
@@ -442,13 +449,14 @@ function projectHtml(r, inOrg, agents) {
     branchText ? `${r.name} (${branchText})` : r.name,
     r.path,
     st ? `${STATE_TEXT[st]}: ${mine.filter((a) => a.state === st).length}` : 'Nothing running',
+    REORDER_HINT,
   ].join('\n');
   return `
-      <div class="sb-project">
-        <div class="sb-project-row${active ? ' active' : ''}">
-          <button class="sb-project-btn" data-repo="${esc(r.id)}" title="${esc(tip)}">
+      <div class="sb-project" data-sort="${inOrg ? 'org-repo' : 'project'}" data-sort-id="${esc(r.id)}">
+        <div draggable="true" class="sb-project-row${active ? ' active' : ''}">
+          <button class="sb-project-btn" data-repo="${esc(r.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="${esc(tip)}">
             ${avatarUrl
-            ? `<img class="sidebar-avatar" src="${esc(avatarUrl)}" alt="" loading="lazy">`
+            ? `<img class="sidebar-avatar" draggable="false" src="${esc(avatarUrl)}" alt="" loading="lazy">`
             : `<span class="sidebar-project-icon">${icon('folder')}</span>`}
             <span class="sb-project-name">${esc(shortName)}</span>
             ${branchText ? `<span class="sb-project-branch">${esc(branchText)}</span>` : ''}
@@ -471,7 +479,8 @@ function projectHtml(r, inOrg, agents) {
 // An organization and the repos under it. Purely a container: the heading only
 // folds the group away — clicking it never changes the workspace, since an org
 // isn't a place you can be. Folded, it still shows the group's rolled-up status
-// so a project that needs you can't hide inside a closed org.
+// so a project that needs you can't hide inside a closed org. It moves as one
+// row among the projects, so its sort id is the ids of the repos it carries.
 function orgHtml({ org, repos }, agents) {
   if (!org) return projectHtml(repos[0], false, agents);
   const open = !sidebarOrgCollapsed.has(org.key);
@@ -479,12 +488,12 @@ function orgHtml({ org, repos }, agents) {
   const mine = agents.filter((a) => ids.has(a.repoId));
   const avatarUrl = githubAvatarUrl(org.remoteUrl);
   return `
-      <div class="sb-org${open ? ' open' : ''}">
-        <button class="sb-org-btn" data-org="${esc(org.key)}" aria-expanded="${open}"
-                title="${esc(`${org.label} — ${repos.length} repositories`)}">
+      <div class="sb-org${open ? ' open' : ''}" data-sort="project" data-sort-id="${esc(repos.map((r) => r.id).join(','))}">
+        <button class="sb-org-btn" data-org="${esc(org.key)}" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-expanded="${open}"
+                title="${esc(`${org.label} — ${repos.length} repositories\n${REORDER_HINT}`)}">
           <span class="sb-org-twisty">${icon(open ? 'chevron-down' : 'chevron-right')}</span>
           ${avatarUrl
-          ? `<img class="sidebar-avatar" src="${esc(avatarUrl)}" alt="" loading="lazy">`
+          ? `<img class="sidebar-avatar" draggable="false" src="${esc(avatarUrl)}" alt="" loading="lazy">`
           : `<span class="sidebar-project-icon">${icon('folder')}</span>`}
           <span class="sb-org-name">${esc(org.label)}</span>
           ${open ? `<span class="count">${repos.length}</span>` : glyph(rollup(mine), mine.some((a) => a.failed))}
@@ -623,9 +632,35 @@ function resumeMarquee(el) {
   if (marquee.startedAt) animateLabels(row, performance.now() - marquee.startedAt);
 }
 
+// Saves a move made in the rail. Each reorder call updates `state` before it
+// posts, so the render that follows already shows the new order.
+function onRailReorder(item, ids, viaKeyboard) {
+  const { sort, sortRepo } = item.dataset;
+  if (sort === 'session') reorderSessions(ids);
+  else if (sort === 'worktree') reorderWorktrees(sortRepo, ids);
+  else reorderRepos(withOrder(state.repos, ids.flatMap((id) => id.split(','))).map((r) => r.id));
+  // After a drop, dragend renders.
+  if (viaKeyboard) {
+    renderSidebar();
+    document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// Whether the last input inside the rail was a key rather than the pointer.
+let railKeyboard = false;
+
+// Set while renderSidebar() hands focus back, so that isn't taken for the user
+// moving onto the row (which would start its marquee).
+let restoringFocus = false;
+
+// A rebuild drops focus. A keyboard user gets it back on the same row, so
+// Alt+Down can be pressed again; after a mouse click it stays dropped.
 function renderSidebar() {
   const el = $('#sidebar');
-  if (!el || !sidebarOn()) return;
+  if (!el || !sidebarOn() || isSorting()) return;
+  const focused = el.contains(document.activeElement) && document.activeElement !== el
+    && (railKeyboard || document.activeElement.matches(':focus-visible'))
+    ? marqueeKey(document.activeElement) : null;
   ensureSeen();
   const agents = allAgents();
   // innerHTML rebuild is the same choke point the board uses; keep the scroll
@@ -648,6 +683,11 @@ function renderSidebar() {
       </section>`;
   el.scrollTop = scroll;
   resumeMarquee(el);
+  if (focused) {
+    restoringFocus = true;
+    [...el.querySelectorAll('button')].find((b) => marqueeKey(b) === focused)?.focus({ preventScroll: true });
+    restoringFocus = false;
+  }
   // Branches and avatars come from the same per-repo lookup the Super View uses.
   for (const r of state.repos) refreshRepoBranchCard(r.id);
 }
@@ -724,7 +764,16 @@ export function init() {
   });
 
   const sidebar = $('#sidebar');
+  sidebar.addEventListener('keydown', () => { railKeyboard = true; });
+  sidebar.addEventListener('pointerdown', () => { railKeyboard = false; });
+  makeTreeSortable(sidebar, {
+    onDragStart: stopMarquee,
+    onReorder: onRailReorder,
+    onDragEnd: () => renderSidebar(),
+  });
+
   const onEnter = (e) => {
+    if (restoringFocus || isSorting()) return;
     const row = e.target.closest(MARQUEE_ROWS);
     if (!row) return;
     startMarquee(row);

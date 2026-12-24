@@ -1067,6 +1067,10 @@ main { flex: 1; min-height: 0; overflow: hidden; display: flex; padding: 0 10px 
 /* Touch screens have no hover to reveal it. */
 @media (hover: none) { .sb-project-add { opacity: 1; } }
 
+/* The row being dragged to a new position (sidebar-sort.js), with whatever is
+   nested under it. */
+.sb-dragging { opacity: .4; }
+
 /* A project's terminal sessions, nested like tabs under a space. */
 .sb-sessions {
   display: flex; flex-direction: column; gap: 1px;

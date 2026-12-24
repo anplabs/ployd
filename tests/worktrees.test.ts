@@ -74,6 +74,18 @@ test('worktrees: a shared card runs in the workspace checkout and never owns it'
   assert.strictEqual(worktrees.busyReason(second, never), null);
 });
 
+test('worktrees: reorder saves the given order and refuses a mismatched id set', () => {
+  const wt = (id: string) => ({ id, repoId: 'order', name: id, branch: id, path: `/tmp/${id}` });
+  const other = { id: 'order', path: '/tmp/order', name: 'order', branch: 'main', addedAt: '', worktrees: ['a', 'b', 'c'].map(wt) } as unknown as Repo;
+  const ids = () => other.worktrees!.map((w) => w.id);
+  worktrees.reorder(other, ['c', 'a', 'b']);
+  assert.deepStrictEqual(ids(), ['c', 'a', 'b']);
+  for (const bad of [['a', 'b'], ['a', 'b', 'nope'], ['a', 'a', 'b'], [], undefined, 'abc']) {
+    assert.throws(() => worktrees.reorder(other, bad), (e: { code: number }) => e.code === 400);
+  }
+  assert.deepStrictEqual(ids(), ['c', 'a', 'b'], 'a refused reorder changes nothing');
+});
+
 test('worktrees: unknown worktree ids are refused on create', () => {
   assert.throws(() => tasks.createTask({ repoId: repo.id, prompt: 'x', worktreeId: 'nope' }), /Unknown worktree/);
 });

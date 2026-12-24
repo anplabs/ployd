@@ -1,6 +1,6 @@
 /* Ployd — terminal. No build step: native ES module. */
 import { api, esc, toast } from '../core/api.js';
-import { $, icon, state } from '../core/state.js';
+import { $, icon, state, withOrder } from '../core/state.js';
 import { renderSidebar } from './sidebar.js';
 import { activePane, activateTab, activeTabKey, applyPanes, cycleTab, noteSessionTab, pruneTabs, renderTabStrip, showTerminalPane, tabHotkey, tabsOn } from './tabs.js';
 
@@ -86,10 +86,28 @@ const repoPath = (repoId) => state.repos.find((r) => r.id === repoId)?.path || '
 // which checkout you're in. The full path stays in the tab's tooltip.
 const shortPath = (p) => p.split('/').filter(Boolean).slice(-2).join('/');
 
-// Board order for tabs and sidebar rows: oldest first, so a session never
-// jumps position when another one changes status.
+// Board order for tabs and sidebar rows: the server's order, which is oldest
+// first until the user drags one. The map keeps it: a status update replaces a
+// session in place and a new one goes to the end.
 function allSessions() {
-  return [...sessions.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return [...sessions.values()];
+}
+function applySessionOrder(order) {
+  const list = withOrder(allSessions(), order);
+  sessions.clear();
+  for (const s of list) sessions.set(s.id, s);
+}
+// Saves a new order of some sessions (one checkout's), dragged in the sidebar.
+async function reorderSessions(order) {
+  applySessionOrder(order);
+  renderSessionTabs();
+  try {
+    await api('POST', '/api/terminal/reorder', { order });
+  } catch (e) {
+    toast(e.message || 'Could not reorder sessions');
+    await loadTerminalSessions(); // back to the server's order
+    renderSidebar();
+  }
 }
 function sessionsForRepo(repoId) {
   return allSessions().filter((s) => s.repoId === repoId);
@@ -564,10 +582,12 @@ function restoreSessionTab(id) {
   if (tabsOn() && sessions.has(id)) focusSession(id);
 }
 
-// A `terminal` / `terminal-removed` bus event: a session was created, changed
-// status, or went away — including from another board window.
+// A `terminal` / `terminal-removed` / `terminal-order` bus event: a session was
+// created, changed status, went away, or the list was reordered — including from another board window.
 function applyTerminalEvent(msg) {
-  if (msg.type === 'terminal-removed') {
+  if (msg.type === 'terminal-order') {
+    applySessionOrder(msg.order);
+  } else if (msg.type === 'terminal-removed') {
     const wasActive = activeId === msg.id;
     sessions.delete(msg.id);
     disposePane(msg.id);
@@ -690,6 +710,6 @@ export function init() {
 export {
   STATUS_LABEL, allSessions, applyTerminalEvent, availableKinds, customAgents, endSession, focusSession,
   loadTerminalSessions, newSession, openNewSessionMenu, openSession, openTaskTerminal, openTerminalAt,
-  restoreSessionTab, sessionIcon, sessionKindIcon, sessionsForRepo, syncTerminalHost,
+  reorderSessions, restoreSessionTab, sessionIcon, sessionKindIcon, sessionsForRepo, syncTerminalHost,
   toggleTerminalPanel, visibleSession,
 };

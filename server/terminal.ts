@@ -471,10 +471,25 @@ function get(sid: string): Session | undefined {
   return sessions.get(sid);
 }
 
+// In map order: oldest first (each new session is added at the end) until the
+// user reorders them.
 function list(): Summary[] {
-  return [...sessions.values()]
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .map(summary);
+  return [...sessions.values()].map(summary);
+}
+
+// Puts the named sessions in the given order. They trade places among themselves
+// and every other session keeps its slot, so the board can send just the rows of
+// one checkout. False when an id is unknown or repeated.
+function reorder(order: string[]): boolean {
+  const moving = new Set(order);
+  if (!order.length || moving.size !== order.length || !order.every((sid) => sessions.has(sid))) return false;
+  let next = 0;
+  const rows = [...sessions.keys()].map((sid) => sessions.get(moving.has(sid) ? order[next++] : sid)!);
+  sessions.clear();
+  for (const s of rows) sessions.set(s.id, s);
+  bus.broadcast({ type: 'terminal-order', order: rows.map((s) => s.id) });
+  persist();
+  return true;
 }
 
 // Subscribes to a session's output. Immediately replays the buffered output so
@@ -608,7 +623,6 @@ let suspended = false;
 function savedRows(): SavedSession[] {
   return [...sessions.values()]
     .filter((s) => !s.exited)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .map((s) => ({
       id: s.id, repoId: s.repoId, cwd: s.cwd, kind: s.kind,
       label: s.label, base: s.base, command: s.command, createdAt: s.createdAt,
@@ -705,6 +719,6 @@ async function restore(
   return restored;
 }
 
-export { create, get, list, attach, write, resize, close, remove, closeAll, isKind, restore, flushSaved, readSaved, SAVED_PATH };
+export { create, get, list, reorder, attach, write, resize, close, remove, closeAll, isKind, restore, flushSaved, readSaved, SAVED_PATH };
 export { isLive, notifyTarget, startupLine, sessionEnv, draftAfter };
 export type { Kind, Status, Summary, SavedSession, NotifyTarget };

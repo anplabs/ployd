@@ -1096,6 +1096,17 @@ app.post('/api/repos/:id/worktrees', async (req: Request, res: Response) => {
   }
 });
 
+// Save the order the sidebar was dragged into.
+app.post('/api/repos/:id/worktrees/reorder', (req: Request, res: Response) => {
+  const repo = getRepo(req.params.id);
+  if (!repo) return err(res, 404, 'Repo not found');
+  try {
+    res.json({ ok: true, worktrees: worktrees.reorder(repo, req.body?.order) });
+  } catch (e) {
+    errFrom(res, e);
+  }
+});
+
 app.patch('/api/repos/:id/worktrees/:wid', (req: Request, res: Response) => {
   const found = workspaceFor(req, res);
   if (!found) return;
@@ -1451,6 +1462,13 @@ app.get('/api/terminal/stream', (req: Request, res: Response) => {
   }
   const heartbeat = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => { clearInterval(heartbeat); for (const off of offs) off(); });
+});
+
+// Reorder some sessions among themselves (one checkout's rows in the sidebar).
+app.post('/api/terminal/reorder', (req: Request, res: Response) => {
+  const order = Array.isArray(req.body?.order) ? req.body.order.map(String) : null;
+  if (!order || !terminal.reorder(order)) return err(res, 400, 'order must list existing sessions, each once');
+  res.json({ ok: true });
 });
 
 app.post('/api/terminal/:tid/input', (req: Request, res: Response) => {
