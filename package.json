@@ -1,6 +1,6 @@
 {
   "name": "ployd",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Ployd — local orchestrator hub for coding-agent tasks across your repos",
   "main": "dist/electron/main.js",
   "scripts": {
