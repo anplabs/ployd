@@ -13,8 +13,9 @@
  * the card chip, the list row and the sidebar's "Needs you" read.
  *
  * Every remote string (titles, bodies, paths, hunks, logins) goes through esc()
- * before it reaches markup. No markdown renderer on purpose: a review body is
- * someone else's text.
+ * before it reaches markup. The bodies are then turned from Markdown into HTML
+ * in place (formatBodies), through core/markdown.js's allowlist: a review body
+ * is someone else's text.
  *
  * The prompts handed to an agent are built by the server
  * (server/githubReview.ts) and arrive on each thread/comment as `prompts`; they
@@ -22,6 +23,7 @@
  * here posts or resolves.
  */
 import { api, esc, relativeTime, toast } from '../core/api.js';
+import { renderMarkdown } from '../core/markdown.js';
 import { $, icon, isLive, state } from '../core/state.js';
 import { pluginInstalled } from './settings.js';
 import { openTaskModalWith } from './task-modal.js';
@@ -115,13 +117,25 @@ const ghLink = (url, label = 'Open on GitHub') => {
   return u ? `<a class="prr-link" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(label)}" aria-label="${esc(label)}">${icon('external-link')}</a>` : '';
 };
 
-const body = (text) => `<div class="prr-body">${esc(text || '')}</div>`;
+// A remote body, as escaped text. `key` names it within the panel.
+const body = (text, key) => `<div class="prr-body" data-body="${esc(key)}">${esc(text || '')}</div>`;
+
+// Format the bodies once they are in the page. Each is parsed inside its own
+// element, so an unclosed or stray tag can't reach the panel around it.
+function formatBodies(root) {
+  root.querySelectorAll('.prr-body').forEach((b) => {
+    b.innerHTML = renderMarkdown(b.textContent);
+    b.classList.add('md');
+    // Named like our own folds, so a redraw keeps them as the user left them.
+    b.querySelectorAll('details').forEach((f, n) => { f.dataset.fold = `body:${b.dataset.body}:${n}`; });
+  });
+}
 
 function commentHtml(c, when) {
   return `
     <div class="prr-comment">
       <div class="prr-author"><strong>@${esc(c.author)}</strong> <span class="prr-time" title="${esc(when || '')}">${esc(when ? relativeTime(when) : '')}</span>${ghLink(c.url)}</div>
-      ${body(c.body)}
+      ${body(c.body, c.id)}
     </div>`;
 }
 
@@ -227,7 +241,7 @@ function overviewHtml(view, d) {
         : 'This repository has no labels.'}</div>` : ''}
     ${pr.verdicts.length ? `<div class="prr-verdicts">${pr.verdicts.map((v) => `<span class="chip prr-decision ${esc(v.state.toLowerCase())}">${icon(v.state === 'APPROVED' ? 'check' : v.state === 'DISMISSED' ? 'x' : 'message-square')} @${esc(v.author)} ${esc(DECISIONS[v.state] || v.state.toLowerCase())}</span>`).join('')}</div>` : ''}
     ${checks.length ? `<details class="prr-fold" data-fold="checks"><summary>${checksHtml(worst, checksLabel)}</summary><ul class="prr-check-list">${checks.map((c) => `<li>${checksHtml(c.status)}<span>${esc(c.name)}</span>${ghLink(c.url, 'Open the check')}</li>`).join('')}</ul></details>` : ''}
-    ${pr.body.trim() ? `<details class="prr-fold" data-fold="description"><summary>Description</summary>${body(pr.body)}</details>` : ''}`;
+    ${pr.body.trim() ? `<details class="prr-fold" data-fold="description"><summary>Description</summary>${body(pr.body, 'description')}</details>` : ''}`;
 }
 
 function createPanel({ element, context, foldable, spawn }) {
@@ -326,7 +340,7 @@ function createPanel({ element, context, foldable, spawn }) {
 
     // Keep what the user is typing (and which reply boxes are open) across a redraw.
     const { drafts, replies: openReplies } = (!el.querySelector('textarea[data-draft]') && stash.get(view.key)) || typed();
-    const folds = new Set([...el.querySelectorAll('details[data-fold][open]')].map((f) => f.dataset.fold));
+    const folds = new Map([...el.querySelectorAll('details[data-fold]')].map((f) => [f.dataset.fold, f.open]));
 
     const refresh = `<button class="btn ghost icon small" data-act="refresh" title="Refresh the pull request" aria-label="Refresh the pull request">${view.loading ? icon('loader', { spin: true }) : icon('rotate-cw')}</button>`;
     const d = view.data;
@@ -383,7 +397,8 @@ function createPanel({ element, context, foldable, spawn }) {
         <div class="prr-content">${inner}</div>
       </div>`;
 
-    el.querySelectorAll('details[data-fold]').forEach((f) => { f.open = folds.has(f.dataset.fold); });
+    formatBodies(el);
+    el.querySelectorAll('details[data-fold]').forEach((f) => { if (folds.has(f.dataset.fold)) f.open = folds.get(f.dataset.fold); });
     el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (drafts.has(t.dataset.draft)) t.value = drafts.get(t.dataset.draft); });
     el.querySelectorAll('.prr-reply').forEach((r) => { if (openReplies.has(r.dataset.reply)) r.classList.remove('hidden'); });
   }

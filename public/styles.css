@@ -1749,6 +1749,31 @@ a.chip.pr:hover { border-color: currentColor; }
 .prr-author { font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .prr-time { color: var(--text-dim); }
 .prr-body { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+/* Formatted Markdown (core/markdown.js). Elements only: remote HTML keeps no classes. */
+.prr-body.md { white-space: normal; line-height: 1.5; min-width: 0; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md :is(p, ul, ol, dl, blockquote, pre, table, details) { margin: 0 0 8px; }
+.md :is(p, li):empty { display: none; }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 14px 0 6px; font-size: 13px; font-weight: 600; line-height: 1.35; }
+.md h1 { font-size: 16px; }
+.md h2 { font-size: 15px; }
+.md h3 { font-size: 14px; }
+.md :is(ul, ol) { padding-left: 20px; }
+.md li > :is(ul, ol) { margin: 2px 0; }
+.md li:has(> input) { list-style: none; }
+.md li > input { margin: 0 4px 0 -18px; vertical-align: -2px; }
+.md a[href] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.md :is(code, kbd, samp) { font-family: var(--mono); font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--bg-hover); }
+.md pre { font-family: var(--mono); font-size: 12px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-hover); overflow-x: auto; white-space: pre; word-break: normal; }
+.md pre code { padding: 0; background: none; }
+.md blockquote { padding: 0 0 0 10px; border-left: 3px solid var(--border); color: var(--text-dim); }
+.md table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 12px; word-break: normal; }
+.md :is(th, td) { padding: 4px 8px; border: 1px solid var(--border); vertical-align: top; }
+.md :is(th, td):not([align]) { text-align: left; }
+.md hr { height: 1px; margin: 12px 0; border: 0; background: var(--border); }
+.md summary { cursor: pointer; }
+.md details[open] > summary { margin-bottom: 6px; }
 .prr-actions, .prr-reply-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .prr-reply-actions { justify-content: flex-end; }
 .prr-actions .btn, .prr-reply-actions .btn, .prr-composer .btn { padding: 4px 9px; font-size: 12px; gap: 4px; }
