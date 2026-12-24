@@ -1,6 +1,6 @@
 /* Ployd — workspaces. No build step: native ES module. */
 import { api, esc, progressToast, toast } from '../core/api.js';
-import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById } from '../core/state.js';
+import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById, withOrder } from '../core/state.js';
 import { renderAutonomous } from './autonomous.js';
 import { renderBoard } from './board.js';
 import { defaultEditor } from './desktop.js';
@@ -275,16 +275,19 @@ function makeSortable(container, itemSelector, idAttr, onReorder) {
   });
 }
 
-// Persists a drag-and-drop reorder. The server broadcasts the new `repos`
-// order back over SSE on success, which re-renders both the Workspaces
-// grid and this list from `state.repos` — so nothing here needs to touch
-// state itself. On failure, re-render to snap the DOM back to server truth.
+// Persists a reorder. `state.repos` takes the new order right away, so a render
+// before the server answers doesn't flash the old one; the server then
+// broadcasts `repos` over SSE, which re-renders every list drawn from it. On
+// failure, put the old order back and re-render.
 async function reorderRepos(order) {
-  const before = state.repos.map((r) => r.id);
-  if (order.length === before.length && order.every((rid, i) => rid === before[i])) return;
+  const before = state.repos;
+  if (order.length === before.length && order.every((rid, i) => rid === before[i].id)) return;
+  const moved = withOrder(before, order);
+  state.repos = moved;
   try {
     await api('POST', '/api/repos/reorder', { order });
   } catch (e) {
+    if (state.repos === moved) state.repos = before;
     toast(e.message || 'Could not reorder repositories');
     renderRepoList();
     renderView();

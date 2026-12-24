@@ -76,6 +76,15 @@ function setAutoApproveLocal(taskId, on) {
 function repoWorktrees(repoId) {
   return state.repos.find((r) => r.id === repoId)?.worktrees || [];
 }
+// `items` with the ones named in `ids` put in that order. They only trade places
+// with each other; anything not named keeps its slot. That is what lets a part of
+// a list (an organization's repos, the rows a capped group shows) be reordered.
+function withOrder(items, ids) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const queue = ids.filter((id) => byId.has(id));
+  const moving = new Set(queue);
+  return items.map((i) => (moving.has(i.id) ? byId.get(queue.shift()) : i));
+}
 function worktreeById(repoId, worktreeId) {
   return worktreeId ? repoWorktrees(repoId).find((w) => w.id === worktreeId) || null : null;
 }
@@ -136,4 +145,4 @@ const MOD = IS_MAC ? '⌘' : 'Ctrl';
 // into templates directly, never through esc(). No emojis in the UI.
 const icon = (name, opts) => (window.ploydIcons ? window.ploydIcons.svg(name, opts) : '');
 
-export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, scopePath, scopedWorktree, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state, worktreeById };
+export { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, IS_MAC, MOD, ORCH_COLUMN, icon, isAutoApprove, isElectron, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, scopePath, scopedWorktree, setAutoApproveLocal, setPendingPermissions, sharesWorktree, state, withOrder, worktreeById };

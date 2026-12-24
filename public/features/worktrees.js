@@ -15,10 +15,10 @@
  * enterWorkspace(), like every other view change.
  */
 import { api, esc, toast } from '../core/api.js';
-import { $, icon, isLive, repoWorktrees, scopedWorktree, state, worktreeById } from '../core/state.js';
+import { $, icon, isLive, repoWorktrees, scopedWorktree, state, withOrder, worktreeById } from '../core/state.js';
 import { anchorMenu, menuArrowNav } from './desktop.js';
 import { openTaskModalWith } from './task-modal.js';
-import { aheadBehindHtml, enterWorkspace, refreshRepoWorktreesCard, trackWorktreeRemoval } from './workspaces.js';
+import { aheadBehindHtml, enterWorkspace, refreshRepoWorktreesCard, renderView, trackWorktreeRemoval } from './workspaces.js';
 
 
 // ---------- the stack ----------
@@ -38,6 +38,22 @@ function stackedCards(wt) {
 function taskInScope(t) {
   const wt = scopedWorktree();
   return !wt || t.worktreeId === wt.id;
+}
+
+// Saves a new order of a project's worktrees, dragged in the sidebar. Shown at
+// once; the server's `repos` broadcast confirms it, and a refusal undoes it.
+async function reorderWorktrees(repoId, order) {
+  const repo = state.repos.find((r) => r.id === repoId);
+  if (!repo?.worktrees) return;
+  const before = repo.worktrees;
+  repo.worktrees = withOrder(before, order);
+  try {
+    await api('POST', `/api/repos/${repoId}/worktrees/reorder`, { order });
+  } catch (e) {
+    repo.worktrees = before;
+    toast(e.message || 'Could not reorder worktrees');
+    renderView();
+  }
 }
 
 // ---------- the workspace PR ----------
@@ -658,5 +674,5 @@ export function init() {
 
 export {
   closeSwitcherMenu, openNewWorktreeModal, openStackedTask, refreshWorktreePr, renderWorktreeBar,
-  renderWorktreeScope, stackedCards, summarizeRestack, taskInScope, worktreeCommands, worktreeOfTask,
+  renderWorktreeScope, reorderWorktrees, stackedCards, summarizeRestack, taskInScope, worktreeCommands, worktreeOfTask,
 };

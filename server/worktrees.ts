@@ -42,6 +42,21 @@ export function list(repo: Repo): RepoWorktree[] {
   return repo.worktrees || [];
 }
 
+// Puts the repo's workspaces in the given order. The board lists them in array
+// order everywhere, so the array is the order.
+export function reorder(repo: Repo, order: unknown): RepoWorktree[] {
+  const current = list(repo);
+  const ids = Array.isArray(order) ? order.map(String) : [];
+  const byId = new Map(current.map((w) => [w.id, w]));
+  if (!ids.length || ids.length !== current.length || new Set(ids).size !== ids.length || !ids.every((i) => byId.has(i))) {
+    throw new WorktreeError(400, 'order must list every worktree of this repo exactly once');
+  }
+  repo.worktrees = ids.map((i) => byId.get(i)!);
+  save();
+  broadcast({ type: 'repos', repos: db.repos });
+  return repo.worktrees;
+}
+
 export function find(repoId: string, worktreeId: string | null | undefined): RepoWorktree | null {
   if (!worktreeId) return null;
   const repo = getRepo(repoId);
