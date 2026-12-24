@@ -25,6 +25,7 @@ import * as groomer from './groomer';
 import * as orchestrator from './orchestrator';
 import * as orchestratorEngine from './orchestrator-engine';
 import * as sessionNotify from './sessionNotify';
+import * as autoStart from './autoStart';
 import { readMemory } from './ask';
 import * as github from './github';
 import * as linear from './linear';
@@ -451,13 +452,23 @@ function createGrooming(repo: Repo, idea: string, body: Record<string, unknown>,
 // per-task `ready` judgment. Returns the new task ids for grooming.taskIds.
 function spawnGroomedTasks(grooming: Grooming, specs: GroomSpec[]): string[] {
   const ids: string[] = [];
+  const taken = new Set<string>();
+  for (const t of db.tasks) {
+    if (t.repoId !== grooming.repoId) continue;
+    if (t.branch) taken.add(t.branch);
+    if (t.branchName) taken.add(t.branchName);
+  }
   for (const spec of specs) {
     // A spec that builds on an earlier one is stacked on that task: it waits
     // for it and is cut from its branch (worktrees.prepareCheckout). Specs come
     // in order, so the earlier task already has its id.
     const stackedOn = spec.stackedOn != null ? ids[spec.stackedOn] || null : null;
+    // "Groom & work" starts each task by itself (server/autoStart.ts), except raw
+    // session output that was kept as a prompt: a person must read that first.
+    const startNow = !!grooming.startTasks && !spec.unstructured;
     const status =
-      grooming.target === 'ready' ? 'ready'
+      grooming.startTasks ? (startNow ? 'ready' : 'backlog')
+      : grooming.target === 'ready' ? 'ready'
       : grooming.target === 'auto' && spec.ready ? 'ready'
       : 'backlog';
     // grooming spawns Claude tasks; the user can switch a card's agent later.
@@ -483,8 +494,11 @@ function spawnGroomedTasks(grooming: Grooming, specs: GroomSpec[]): string[] {
       useWorktree: true,
       worktreePath: null,
       // A fixed branch name only makes sense when the grooming spawned exactly
-      // one task — branches must be unique per worktree.
-      branchName: specs.length === 1 ? grooming.branchName : null,
+      // one task — branches must be unique per worktree. A Linear issue's tasks
+      // all keep its branch name (numbered), so Linear links every one of them.
+      branchName: grooming.linearIssue && grooming.branchName
+        ? linear.uniqueBranch(grooming.branchName, taken)
+        : specs.length === 1 ? grooming.branchName : null,
       baseBranch: null,
       branch: null,
       stackedOn,
@@ -513,7 +527,10 @@ function spawnGroomedTasks(grooming: Grooming, specs: GroomSpec[]): string[] {
       startedAt: null,
       finishedAt: null,
     };
-    if (grooming.linearIssue) task.linearIssue = { ...grooming.linearIssue };
+    if (grooming.linearIssue) {
+      task.linearIssue = { ...grooming.linearIssue, ...(specs.length > 1 ? { partial: true } : {}) };
+    }
+    if (startNow) task.autoStart = true;
     db.tasks.push(task);
     ids.push(task.id);
     broadcast({ type: 'task', task });
@@ -2035,14 +2052,18 @@ app.post('/api/linear/briefs', async (req: Request, res: Response) => {
   if (!result.ok) return linearFail(res, result.reason);
 
   const idea = linear.briefFromIssue(result.issue);
-  // Default the branch to the issue's own identifier (e.g. "abc-123") so it
-  // matches whatever convention the team already uses in Linear/GitHub; an
+  // The branch is the one Linear suggests for the issue, so it follows the format
+  // the team set there and Linear links the branch and its PR to the issue. An
   // explicit branchName from the caller still wins.
-  const branchName = req.body.branchName
-    ? String(req.body.branchName).trim()
-    : slugify(result.issue.identifier);
+  const branchName = String(req.body.branchName || '').trim()
+    || result.issue.branchName
+    || slugify(result.issue.identifier);
+  // "Groom & work" vs "Just groom": whether the tasks start on their own.
+  const startTasks = req.body.startTasks === true;
   try {
-    const grooming = createGrooming(repo, idea, { ...req.body, branchName }, {
+    const grooming = createGrooming(repo, idea, { ...req.body, branchName, ...(startTasks ? { target: 'ready' } : {}) }, {
+      title: groomer.deriveTitle(`${result.issue.identifier}: ${result.issue.title}`),
+      startTasks,
       linearIssue: { identifier: result.issue.identifier, url: result.issue.url },
     });
     runGrooming(grooming);
@@ -2235,6 +2256,8 @@ app.patch('/api/tasks/:id', (req: Request, res: Response) => {
           const hint = target === 'code_review' ? '/code-review' : '/dispatch';
           return err(res, 400, `Cannot set status to "${target}" directly (use ${hint} to start that run)`);
         }
+        // Moving the card by hand takes it back from auto start.
+        if (target !== task.status) delete task.autoStart;
         task.status = target;
       } else if (key === 'useWorktree' && task.worktreePath && !worktrees.sharesWorktree(task)) {
         // worktree already materialized; ignore toggle
@@ -2915,6 +2938,8 @@ async function start(port: string | number = process.env.PORT || 7777): Promise<
       // Session notices: a task created from a terminal session reports back to
       // it when it lands (see server/sessionNotify.ts).
       sessionNotify.start();
+      // Picks up "Groom & work" tasks that were still waiting for a slot.
+      autoStart.start();
       // Notices a worktree workspace whose checkout was deleted outside Ployd,
       // so the board marks it and nothing is started in it (server/worktrees.ts).
       worktrees.startMissingSweep();
@@ -2930,6 +2955,7 @@ export { app, start, runner, terminal };
 export { authorizeRemote as _authorizeRemote, parseCookies as _parseCookies, lanAddresses as _lanAddresses };
 export { isHostAllowed as _isHostAllowed, strippedTokenUrl as _strippedTokenUrl };
 export { restoreTerminalSessions as _restoreTerminalSessions };
+export { spawnGroomedTasks as _spawnGroomedTasks };
 
 // When run directly (`node server/index.js` / `tsx server/index.ts`), boot as a
 // standalone server.

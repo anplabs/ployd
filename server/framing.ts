@@ -80,7 +80,11 @@ function framePrompt(task: Task): string {
   // Skills the prompt names with `/name` come right after it, read from this
   // machine, so every backend gets the same instructions (server/skills.ts).
   let framed = who + task.prompt + skillsBlock(task, task.prompt) +
-    addons.instructionsFor(task.addons, { prDraft: task.prDraft, prBase: worktrees.prBaseFor(task) });
+    addons.instructionsFor(task.addons, {
+      prDraft: task.prDraft,
+      prBase: worktrees.prBaseFor(task),
+      linearIssue: task.linearIssue,
+    });
   // List any attached files by absolute path so the session can Read them.
   if (task.attachments?.length) {
     const paths = attachments.listPaths(task.id, task.attachments.map((a) => a.name));

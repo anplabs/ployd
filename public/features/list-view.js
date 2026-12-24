@@ -24,7 +24,7 @@
 import { agentBadge, elapsedSince, esc, fmtTokens, relativeTime, tokensOnly, totalTokens } from '../core/api.js';
 import { $, COLUMNS, COLUMN_OF_STATUS, GROOMING_COLUMN, ORCH_COLUMN, icon, isAutoApprove, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, state } from '../core/state.js';
 import { renderBoard } from './board.js';
-import { GRADE_MEANINGS, stopGrooming, stopOrchestration } from './cards.js';
+import { GRADE_MEANINGS, autoStartChipHtml, groomingTargetChipHtml, linearChipHtml, stopGrooming, stopOrchestration } from './cards.js';
 import { openContextMenu, openGroomingContextMenu, showContextMenu } from './context-menu.js';
 import { stopTask } from './dnd.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
@@ -182,6 +182,7 @@ function taskRow(t) {
   if (t.status === 'failed') flags.push('<span class="chip badge-failed">FAILED</span>');
   if (t.lastOutcome === 'stopped') flags.push('<span class="chip badge-stopped">stopped</span>');
   if (t.resolvingConflicts) flags.push(`<span class="chip conflict-chip">${icon('git-branch')} conflicts</span>`);
+  flags.push(linearChipHtml(t), autoStartChipHtml(t));
   const pending = pendingPermissions(t.id).length;
   const threads = threadChipHtml(t);
   if (threads) flags.push(threads);
@@ -214,7 +215,7 @@ function taskRow(t) {
         data-kind="task" data-id="${esc(t.id)}" aria-label="${esc(t.title)}">
       <td class="tl-title-cell">
         <span class="tl-title">${esc(t.title)}</span>
-        ${flags.length ? `<span class="tl-flags">${flags.join('')}</span>` : ''}
+        ${flags.some(Boolean) ? `<span class="tl-flags">${flags.join('')}</span>` : ''}
         ${t.status === 'failed' && t.lastError ? `<span class="tl-error" title="${esc(t.lastError)}">${esc(t.lastError.slice(0, 140))}</span>` : ''}
       </td>
       <td class="tl-col-agent">${agent}</td>
@@ -242,6 +243,8 @@ function sideRow(kind, x) {
   const flags = [`<span class="chip ${esc(stateCls)}">${esc(labels[x.status] || x.status)}</span>`];
   if (x.status === 'awaiting') flags[0] = `<span class="chip badge-awaiting">${icon('circle-help')} ${esc(labels.awaiting)}</span>`;
   if (x.status === 'failed') flags[0] = '<span class="chip badge-failed">FAILED</span>';
+  flags.push(linearChipHtml(x));
+  if (x.startTasks) flags.push(groomingTargetChipHtml(x));
   const spawned = (x.taskIds || []).length;
   if (spawned) flags.push(`<span class="chip" title="Tasks it created">${spawned} task${spawned === 1 ? '' : 's'}</span>`);
   const stopTitle = kind === 'grooming' ? 'Stop grooming' : 'Stop orchestration';

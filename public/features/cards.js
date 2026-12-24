@@ -26,6 +26,21 @@ function gradeChipHtml(cr) {
   return `<span class="chip grade g${g}" title="Code review grade ${g}/5 — ${esc(GRADE_MEANINGS[g])}">${icon('search')} mergeable ${g}/5</span>`;
 }
 
+// Where the card came from in Linear, as a link to the issue (tasks and
+// groomings). Shared by the cards, the list view and the drawer.
+function linearChipHtml(x) {
+  const issue = x.linearIssue;
+  if (!issue || !issue.identifier) return '';
+  const label = `${icon('linear')} ${esc(issue.identifier)}`;
+  if (!/^https:\/\//.test(issue.url || '')) return `<span class="chip linear-chip">${label}</span>`;
+  return `<a class="chip linear-chip" href="${esc(issue.url)}" target="_blank" rel="noopener" title="Open ${esc(issue.identifier)} in Linear">${label}</a>`;
+}
+
+// A "Groom & work" task that waits for a free slot or for its parent card.
+const autoStartChipHtml = (t) => (t.autoStart && t.status === 'ready'
+  ? `<span class="chip auto-start-chip" title="Starts by itself when a session slot is free. Move it to Backlog to stop that.">${icon('play')} starts by itself</span>`
+  : '');
+
 function renderCard(t) {
   const el = document.createElement('div');
   el.className = `card ${isLive(t) ? 'running' : ''} ${t.status === 'failed' ? 'failed' : ''} ${t.resolvingConflicts ? 'resolving-conflicts' : ''}`;
@@ -35,6 +50,8 @@ function renderCard(t) {
   const modelName = t.model === 'default' ? (t.resolvedModel || 'default') : t.model;
   const chips = [
     `<span class="chip repo">${esc(t.repoName)}</span>`,
+    linearChipHtml(t),
+    autoStartChipHtml(t),
   ];
   // Show the backend only for the non-default agent, so Claude cards read the
   // same as before; Codex and Grok get an explicit badge (no emoji — icons.js glyph).
@@ -141,6 +158,8 @@ function renderCard(t) {
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="stop"]')) { stopTask(t.id); return; }
     if (e.target.closest('[data-action="terminal"]')) { openTaskTerminal(t); return; }
+    // The Linear and PR chips are real links; let them open on their own.
+    if (e.target.closest('a[href]')) return;
     openDrawer(t.id);
   });
   el.addEventListener('contextmenu', (e) => {
@@ -153,6 +172,12 @@ function renderCard(t) {
 // Human labels for a grooming's target — where its spawned tasks land.
 const GROOMING_TARGET_LABEL = { backlog: 'to backlog', ready: 'to ready', auto: 'auto' };
 
+// What happens to the tasks a grooming creates.
+function groomingTargetChipHtml(g) {
+  if (g.startTasks) return `<span class="chip auto-start-chip" title="The tasks start by themselves when grooming finishes">${icon('play')} groom &amp; work</span>`;
+  return `<span class="chip" title="Where spawned tasks land">${esc(GROOMING_TARGET_LABEL[g.target] || 'to backlog')}</span>`;
+}
+
 // A grooming card. Unlike task cards it never moves columns: its status only
 // recolors it in place — draft (gray), running (purple), finished (green,
 // with links to the tasks it spawned), failed (red badge).
@@ -164,7 +189,8 @@ function renderGroomingCard(g) {
 
   const chips = [
     `<span class="chip model">${esc(g.model === 'default' ? (g.resolvedModel || 'default') : g.model)}</span>`,
-    `<span class="chip" title="Where spawned tasks land">${esc(GROOMING_TARGET_LABEL[g.target] || 'to backlog')}</span>`,
+    linearChipHtml(g),
+    groomingTargetChipHtml(g),
   ];
   if (g.status === 'draft') chips.push(`<span class="chip badge-draft">DRAFT</span>`);
   if (g.status === 'awaiting') chips.push(`<span class="chip badge-awaiting">${icon('circle-help')} NEEDS INPUT</span>`);
@@ -320,4 +346,4 @@ export function init() {
 }
 
 
-export { GRADE_MEANINGS, GROOMING_TARGET_LABEL, orchestrationTaskLinksHtml, renderCard, renderGroomingCard, renderOrchestrationCard, stopGrooming, stopOrchestration };
+export { GRADE_MEANINGS, autoStartChipHtml, groomingTargetChipHtml, linearChipHtml, orchestrationTaskLinksHtml, renderCard, renderGroomingCard, renderOrchestrationCard, stopGrooming, stopOrchestration };
