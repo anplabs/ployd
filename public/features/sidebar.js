@@ -1,7 +1,7 @@
 /* Ployd — sidebar. No build step: native ES module. */
 import { agentBadge, esc, relativeTime } from '../core/api.js';
 import { $, icon, isGroomingLive, isLive, isOrchestrationLive, pendingPermissions, repoWorktrees, state, withOrder } from '../core/state.js';
-import { openContextMenu } from './context-menu.js';
+import { openContextMenu, showContextMenu } from './context-menu.js';
 import { openDrawer, openGroomingDrawer, openOrchestrationDrawer } from './drawer.js';
 import { unresolvedLabel, unresolvedThreads } from './pr-review.js';
 import { openReposModal } from './repos-modal.js';
@@ -11,7 +11,7 @@ import { activeTabKey } from './tabs.js';
 import { STATUS_LABEL, focusSession, openNewSessionMenu, reorderSessions, sessionsForRepo } from './terminal.js';
 import { currentLayout } from './theme.js';
 import { enterWorkspace, exitWorkspace, githubAvatarUrl, refreshRepoBranchCard, reorderRepos } from './workspaces.js';
-import { openNewWorktreeModal, reorderWorktrees } from './worktrees.js';
+import { openNewWorktreeModal, openRenameWorktree, reorderWorktrees } from './worktrees.js';
 
 
 // ---------- project sidebar ("sidebar" layout) ----------
@@ -318,7 +318,8 @@ function sessionsHtml(repoId) {
 }
 
 // A repo's worktree workspaces (features/worktrees.js), nested under its row
-// above the sessions. Each one is a small tree: the worktree row (clicking it
+// above the sessions. A worktree with a name of its own shows its branch in
+// small text under the name. Each one is a small tree: the worktree row (clicking it
 // opens the project's board scoped to that checkout), then what lives in it.
 // Shared cards are leaves. A stacked card sits under the card whose branch it
 // was cut from, so the tree reads like the PR stack it will become. The
@@ -403,7 +404,10 @@ function worktreesHtml(repoId) {
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                     title="${esc(`Worktree ${w.name} — ${w.branch}${w.baseBranch ? ` into ${w.baseBranch}` : ''}\n${w.path}${w.missing ? '\nThe checkout no longer exists. Open it to remove it from Ployd.' : ''}\n${REORDER_HINT}`)}">
               <span class="sb-worktree-icon">${icon(w.missing ? 'triangle-alert' : 'git-fork')}</span>
-              <span class="sb-session-label">${esc(w.name)}</span>
+              <span class="sb-wt-text">
+                <span class="sb-session-label">${esc(w.name)}</span>
+                ${w.name === w.branch ? '' : `<span class="sb-wt-branch">${esc(w.branch)}</span>`}
+              </span>
               ${w.missing ? '<span class="sb-session-note">missing</span>'
     : live ? `<span class="sb-pill working">${live}</span>` : `<span class="sb-session-note">${!open && cards.length ? cards.length : ''}</span>`}
             </button>
@@ -514,7 +518,7 @@ function orgHtml({ org, repos }, agents) {
 // trusted to send mouseout, so while a row is in motion a document-level
 // mousemove checks that the pointer is still on it.
 const MARQUEE_ROWS = '.sb-project-btn, .sb-session, .sb-agent';
-const MARQUEE_LABELS = '.sb-project-name, .sb-project-branch, .sb-session-label, .sb-agent-title';
+const MARQUEE_LABELS = '.sb-project-name, .sb-project-branch, .sb-session-label, .sb-wt-branch, .sb-agent-title';
 const MARQUEE_DELAY = 350; // ms the pointer rests before the text moves
 const MARQUEE_SPEED = 45; // px per second, slow enough to read while it moves
 const MARQUEE_HOLD = 1200; // ms at each end
@@ -787,6 +791,15 @@ export function init() {
   // Same right-click menu as the board card, so the sidebar isn't a second-class
   // way to reach a task.
   $('#sidebar').addEventListener('contextmenu', (e) => {
+    const wt = e.target.closest('.sb-wt-row')?.querySelector('[data-worktree]');
+    if (wt) {
+      const { worktree, worktreeRepo } = wt.dataset;
+      e.preventDefault();
+      showContextMenu([
+        { id: 'rename', label: 'Rename…', icon: 'pencil', run: () => openRenameWorktree(worktreeRepo, worktree) },
+      ], e.clientX, e.clientY);
+      return;
+    }
     const row = e.target.closest('[data-task]');
     if (!row) return;
     const t = state.tasks.get(row.dataset.task);

@@ -375,8 +375,8 @@ export async function create(repo: Repo, input: { branch?: unknown; name?: unkno
 
 export function update(repo: Repo, wt: RepoWorktree, input: { name?: unknown; mergeStrategy?: unknown }): RepoWorktree {
   if ('name' in input) {
-    const name = String(input.name ?? '').trim().slice(0, 80);
-    if (name) wt.name = name;
+    // An empty name goes back to the default, the branch.
+    wt.name = String(input.name ?? '').trim().slice(0, 80) || wt.branch;
   }
   if ('mergeStrategy' in input) {
     const s = input.mergeStrategy;

@@ -176,6 +176,18 @@ test('worktrees: an existing branch can be opened as a workspace', async () => {
   await worktrees.remove(repo, wt, { isLive: never });
 });
 
+test('worktrees: renaming changes only the label, and an empty name goes back to the branch', async () => {
+  const wt = await worktrees.create(repo, { branch: 'feat/a-very-long-branch-name' });
+  const { path: wtPath, branch } = wt;
+  assert.strictEqual(worktrees.update(repo, wt, { name: '  Short  ' }).name, 'Short');
+  assert.strictEqual(wt.branch, branch);
+  assert.strictEqual(wt.path, wtPath);
+  worktrees.update(repo, wt, { mergeStrategy: 'squash' });
+  assert.strictEqual(wt.name, 'Short', 'an update without a name keeps it');
+  assert.strictEqual(worktrees.update(repo, wt, { name: ' ' }).name, branch);
+  await worktrees.remove(repo, wt, { isLive: never });
+});
+
 test('worktrees: a branch only on origin becomes a local branch that tracks it', async () => {
   const other = path.join(ROOT, 'other');
   execFileSync('git', ['clone', '-q', path.join(ROOT, 'remote.git'), other]);

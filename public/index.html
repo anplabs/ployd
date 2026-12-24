@@ -232,6 +232,21 @@
     </div>
   </div>
 
+  <!-- Rename a worktree workspace (features/worktrees.js). -->
+  <div id="modal-worktree-rename" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="worktree-rename-title">
+    <div class="modal-box">
+      <h2 id="worktree-rename-title">Rename worktree</h2>
+      <label>Name
+        <input id="worktree-rename-name" type="text" maxlength="80" autocomplete="off" aria-describedby="worktree-rename-hint" />
+      </label>
+      <p class="field-hint" id="worktree-rename-hint">Only the name in Ployd changes. The branch stays <code id="worktree-rename-branch"></code>. Leave it empty to use the branch name.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="worktree-rename-cancel">Cancel</button>
+        <button class="btn primary" id="worktree-rename-save">Save</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-autonomous" class="modal hidden">
     <div class="modal-box">
       <h2><span class="i" data-icon="bot"></span> Autonomous Mode</h2>

@@ -772,6 +772,9 @@ In the sidebar each project row has a "New worktree" button, and each
 worktree is a foldable tree under its project: its cards (a stacked card sits
 under the card whose branch it was cut from), then the terminal sessions open
 in its checkout. A worktree row's "+" opens New Task in that worktree.
+`RepoWorktree.name` is a label only: rename it from the row's right-click menu,
+the worktree bar's pencil or ⌘K (an empty name goes back to the branch). A row
+whose name differs from its branch shows the branch in small text under it.
 
 ## Board and list views
 
