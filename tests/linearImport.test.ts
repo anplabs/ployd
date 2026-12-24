@@ -6,14 +6,12 @@ import path from 'path';
 
 process.env.PLOYD_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ployd-linear-'));
 
-/* eslint-disable @typescript-eslint/no-require-imports -- loaded after the data dir is set */
 const store = require('../server/store');
 const index = require('../server/index');
 const linear = require('../server/linear');
 const addons = require('../server/addons');
 const autoStart = require('../server/autoStart');
 const worktrees = require('../server/worktrees');
-/* eslint-enable @typescript-eslint/no-require-imports */
 
 const spec = (title: string, extra = {}) => ({ title, prompt: title, ready: false, complexity: 'standard', stackedOn: null, ...extra });
 const grooming = (extra = {}) => ({
