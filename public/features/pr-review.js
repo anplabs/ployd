@@ -4,10 +4,10 @@
  * Owns the conversation panel: review threads, conversation comments and review
  * bodies, with Reply / Resolve / Unresolve, a Comment composer, and two agent
  * actions per comment — Fix with agent (a follow-up to the card's own session)
- * and Spawn card (the New Task dialog, prefilled; nothing is created until the
+ * and Create card (the New Task dialog, prefilled; nothing is created until the
  * user clicks Create). `createPanel` makes one; the drawer's "Pull request"
  * section (#pr-review) lives here, and the workspace's PR list
- * (features/pr-list.js) makes a second.
+ * (features/pr-panel.js) makes a second.
  *
  * Also owns the swept unresolved-thread counts (server/pr-threads.ts), which
  * the card chip, the list row and the sidebar's "Needs you" read.
@@ -85,6 +85,28 @@ const DECISIONS = {
   REVIEW_REQUIRED: 'review required',
 };
 
+const CHECKS = {
+  passing: ['circle-check', 'Checks passed'],
+  pending: ['loader', 'Checks running'],
+  failing: ['circle-x', 'Checks failed'],
+};
+
+// A CI verdict as a colored glyph; '' when the PR has none, or it isn't known.
+function checksHtml(status, label = '') {
+  const c = CHECKS[status];
+  return c ? `<span class="prr-checks ${esc(status)}" title="${esc(c[1])}"${label ? '' : ` role="img" aria-label="${esc(c[1])}"`}>${icon(c[0])}${esc(label)}</span>` : '';
+}
+
+// A GitHub label in its own color. The name is always written out, so the color
+// is never the only cue. With `act`, it is a button carrying data-<act>=name.
+function labelHtml(l, { act = '', on = false, remove = false, title = '', disabled = false } = {}) {
+  const color = /^[0-9a-f]{6}$/i.test(l.color || '') ? ` style="--label: #${l.color}"` : '';
+  const inner = `<span class="gh-label-dot"></span><span class="gh-label-name">${esc(l.name)}</span>${remove ? icon('x') : ''}`;
+  return act
+    ? `<button type="button" class="gh-label${on ? ' on' : ''}" data-${act}="${esc(l.name)}" aria-pressed="${on}" title="${esc(title || l.name)}"${color}${disabled ? ' disabled' : ''}>${inner}</button>`
+    : `<span class="gh-label" title="${esc(title || l.name)}"${color}>${inner}</span>`;
+}
+
 // Only GitHub links are made clickable.
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '');
 
@@ -123,7 +145,7 @@ function canFollowUp(task) {
 
 function agentBtns(view, id, task) {
   return (canFollowUp(task) ? actBtn(view, 'fix', id, 'bot', 'Fix with agent', 'title="Resume this card\'s session with the comment as a follow-up"') : '') +
-    actBtn(view, 'spawn', id, 'plus', 'Spawn card', 'title="Open New Task prefilled with the comment, on the PR branch"');
+    actBtn(view, 'spawn', id, 'plus', 'Create card', 'title="Open New Task prefilled with the comment, on the PR branch"');
 }
 
 function threadHtml(view, th, task) {
@@ -175,6 +197,39 @@ function spawnTitle(found, pr) {
  */
 const panels = [];
 
+// The PR's own facts above its threads: who, where, how big, labels, verdicts,
+// CI and the description. The label editor lists every label of the repo.
+function overviewHtml(view, d) {
+  const pr = d.pr;
+  const checks = d.checks || [];
+  const count = (s) => checks.filter((c) => c.status === s).length;
+  const worst = ['failing', 'pending', 'passing'].find(count);
+  const checksLabel = { failing: `${count('failing')} of ${checks.length} checks failed`, pending: `${count('pending')} of ${checks.length} checks running`, passing: `${checks.length} check${checks.length === 1 ? '' : 's'} passed` }[worst];
+  const on = new Set(pr.labels.map((l) => l.name));
+  return `
+    <div class="prr-facts">
+      <span>@${esc(pr.author)}</span>
+      <span class="prr-path">${esc(pr.headRefName)} ${icon('arrow-right')} ${esc(pr.baseRefName)}</span>
+      ${pr.additions !== null && pr.deletions !== null ? `<span title="${esc(pr.changedFiles)} changed files"><span class="prr-add">+${esc(pr.additions)}</span> <span class="prr-del">−${esc(pr.deletions)}</span></span>` : ''}
+      ${pr.createdAt ? `<span title="${esc(pr.createdAt)}">opened ${esc(relativeTime(pr.createdAt))}</span>` : ''}
+      ${pr.assignees.length ? `<span>assigned to ${esc(pr.assignees.map((a) => `@${a}`).join(', '))}</span>` : ''}
+    </div>
+    <div class="prr-labels">
+      ${pr.labels.map((l) => labelHtml(l)).join('')}
+      <button class="prr-edit-labels" data-act="labels" aria-expanded="${view.labels}">${icon('tag')}${view.labels ? 'Done' : pr.labels.length ? 'Edit labels' : 'Add labels'}</button>
+    </div>
+    ${view.labels ? `<div class="prr-label-editor" role="group" aria-label="Labels on this pull request">${!view.repoLabels
+      ? `${icon('loader', { spin: true })} Loading labels…`
+      : view.repoLabels.length
+        ? view.repoLabels.map((l) => (view.busy === `label:${l.name}`
+          ? `<span class="gh-label">${icon('loader', { spin: true })}${esc(l.name)}</span>`
+          : labelHtml(l, { act: 'pr-label', on: on.has(l.name), title: `${on.has(l.name) ? 'Remove' : 'Add'} ${l.name}`, disabled: !!view.busy }))).join('')
+        : 'This repository has no labels.'}</div>` : ''}
+    ${pr.verdicts.length ? `<div class="prr-verdicts">${pr.verdicts.map((v) => `<span class="chip prr-decision ${esc(v.state.toLowerCase())}">${icon(v.state === 'APPROVED' ? 'check' : v.state === 'DISMISSED' ? 'x' : 'message-square')} @${esc(v.author)} ${esc(DECISIONS[v.state] || v.state.toLowerCase())}</span>`).join('')}</div>` : ''}
+    ${checks.length ? `<details class="prr-fold" data-fold="checks"><summary>${checksHtml(worst, checksLabel)}</summary><ul class="prr-check-list">${checks.map((c) => `<li>${checksHtml(c.status)}<span>${esc(c.name)}</span>${ghLink(c.url, 'Open the check')}</li>`).join('')}</ul></details>` : ''}
+    ${pr.body.trim() ? `<details class="prr-fold" data-fold="description"><summary>Description</summary>${body(pr.body)}</details>` : ''}`;
+}
+
 function createPanel({ element, context, foldable, spawn }) {
   // What it shows. `data` is the last conversation, or { reason }.
   const view = {
@@ -183,14 +238,36 @@ function createPanel({ element, context, foldable, spawn }) {
     loading: false,
     open: null,      // the outer <details>; null = decide from the content
     busy: null,      // `${act}:${id}` of the write in flight
+    labels: false,   // the label editor is open
+    repoLabels: null, // every label of the repo, once the editor asked
   };
 
+  // Text typed and not sent, per PR. The panel can move on to another PR (a tab
+  // switch does it), and coming back finds the draft where it was.
+  const stash = new Map(); // key -> { drafts, replies }
+
+  function typed() {
+    const el = element();
+    const drafts = new Map();
+    el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (t.value) drafts.set(t.dataset.draft, t.value); });
+    return { drafts, replies: new Set([...el.querySelectorAll('.prr-reply:not(.hidden)')].map((r) => r.dataset.reply)) };
+  }
+
+  function leave() {
+    if (view.key === null || !element()?.querySelector('textarea[data-draft]')) return;
+    const now = typed();
+    if (now.drafts.size) stash.set(view.key, now);
+    else stash.delete(view.key);
+  }
+
   function clear() {
+    leave();
     view.key = null;
     view.data = null;
     view.loading = false;
     view.open = null;
     view.busy = null;
+    view.labels = false;
     const el = element();
     if (el) { el.innerHTML = ''; el.classList.add('hidden'); }
   }
@@ -199,8 +276,11 @@ function createPanel({ element, context, foldable, spawn }) {
     const ctx = pluginInstalled('github') ? context(key) : null;
     if (!ctx) { clear(); return; }
     if (view.key !== key) {
-      // Drafts survive a redraw of the same PR only, never into another one.
+      // Drafts stay with their own PR, never into another one.
+      leave();
       view.data = null;
+      view.labels = false;
+      view.repoLabels = null;
       view.open = null;
       view.busy = null;
       element().innerHTML = '';
@@ -245,10 +325,8 @@ function createPanel({ element, context, foldable, spawn }) {
     el.classList.remove('hidden');
 
     // Keep what the user is typing (and which reply boxes are open) across a redraw.
-    const drafts = new Map();
-    el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (t.value) drafts.set(t.dataset.draft, t.value); });
-    const openReplies = new Set([...el.querySelectorAll('.prr-reply:not(.hidden)')].map((r) => r.dataset.reply));
-    const resolvedOpen = !!el.querySelector('details.prr-resolved[open]');
+    const { drafts, replies: openReplies } = (!el.querySelector('textarea[data-draft]') && stash.get(view.key)) || typed();
+    const folds = new Set([...el.querySelectorAll('details[data-fold][open]')].map((f) => f.dataset.fold));
 
     const refresh = `<button class="btn ghost icon small" data-act="refresh" title="Refresh the pull request" aria-label="Refresh the pull request">${view.loading ? icon('loader', { spin: true }) : icon('rotate-cw')}</button>`;
     const d = view.data;
@@ -277,9 +355,10 @@ function createPanel({ element, context, foldable, spawn }) {
           ${decision ? `<span class="chip prr-decision ${esc(pr.reviewDecision.toLowerCase())}">${esc(decision)}</span>` : ''}
           ${ghLink(pr.url, 'Open the pull request on GitHub')}
         </div>
+        ${overviewHtml(view, d)}
         <div class="prr-group-label">Review threads</div>
         ${open.length ? open.map((t) => threadHtml(view, t, task)).join('') : '<div class="prr-empty">No open review threads.</div>'}
-        ${done.length ? `<details class="prr-resolved"${resolvedOpen ? ' open' : ''}><summary>${done.length} resolved thread${done.length === 1 ? '' : 's'}</summary>${done.map((t) => threadHtml(view, t, task)).join('')}</details>` : ''}
+        ${done.length ? `<details class="prr-resolved" data-fold="resolved"><summary>${done.length} resolved thread${done.length === 1 ? '' : 's'}</summary>${done.map((t) => threadHtml(view, t, task)).join('')}</details>` : ''}
         <div class="prr-group-label">Conversation</div>
         ${convo.length ? convo.map(({ kind, item }) => `
           <div class="prr-thread prr-convo" data-comment="${esc(item.id)}">
@@ -304,6 +383,7 @@ function createPanel({ element, context, foldable, spawn }) {
         <div class="prr-content">${inner}</div>
       </div>`;
 
+    el.querySelectorAll('details[data-fold]').forEach((f) => { f.open = folds.has(f.dataset.fold); });
     el.querySelectorAll('textarea[data-draft]').forEach((t) => { if (drafts.has(t.dataset.draft)) t.value = drafts.get(t.dataset.draft); });
     el.querySelectorAll('.prr-reply').forEach((r) => { if (openReplies.has(r.dataset.reply)) r.classList.remove('hidden'); });
   }
@@ -325,7 +405,33 @@ function createPanel({ element, context, foldable, spawn }) {
     }
   }
 
+  async function toggleLabelEditor(repoId) {
+    const key = view.key;
+    view.labels = !view.labels;
+    render();
+    if (!view.labels || view.repoLabels) return;
+    let labels = null;
+    try {
+      ({ labels } = await api('GET', `/api/repos/${encodeURIComponent(repoId)}/labels`));
+    } catch (e) { toast(e.message); }
+    if (view.key !== key) return;
+    view.repoLabels = labels;
+    if (!labels) view.labels = false;
+    render();
+  }
+
   async function onClick(e) {
+    const label = e.target.closest('[data-pr-label]');
+    if (label && !view.busy) {
+      const key = view.key;
+      const name = label.dataset.prLabel;
+      const ctx = context(key);
+      if (!ctx) return;
+      const ok = await write('label', name, () => api('POST', `${ctx.base}/labels`, { name, on: label.getAttribute('aria-pressed') !== 'true' }));
+      if (ok && view.key === key) await load(key);
+      if (view.key === key) element().querySelector(`[data-pr-label="${CSS.escape(name)}"]`)?.focus();
+      return;
+    }
     const btn = e.target.closest('[data-act]');
     if (!btn || !element().contains(btn)) return;
     const act = btn.dataset.act;
@@ -343,6 +449,11 @@ function createPanel({ element, context, foldable, spawn }) {
     if (view.busy) return;
     const tid = id ? encodeURIComponent(id) : '';
 
+    if (act === 'labels') {
+      await toggleLabelEditor(ctx.repoId);
+      element().querySelector('[data-act="labels"]')?.focus();
+      return;
+    }
     if (act === 'reply-open' || act === 'reply-cancel') {
       const box = element().querySelector(`.prr-reply[data-reply="${CSS.escape(id)}"]`);
       if (!box) return;
@@ -355,7 +466,7 @@ function createPanel({ element, context, foldable, spawn }) {
       const text = ta ? ta.value : '';
       if (!text.trim()) { toast('Write a reply first'); return; }
       const ok = await write(act, id, () => api('POST', `${ctx.base}/threads/${tid}/reply`, { body: text }));
-      if (ok) { clearDraft(`reply:${id}`); reload(); }
+      if (ok) { clearDraft(key, `reply:${id}`); reload(); }
       return;
     }
     if (act === 'resolve' || act === 'unresolve') {
@@ -368,7 +479,7 @@ function createPanel({ element, context, foldable, spawn }) {
       const text = ta ? ta.value : '';
       if (!text.trim()) { toast('Write a comment first'); return; }
       const ok = await write(act, id, () => api('POST', `${ctx.base}/comments`, { body: text }));
-      if (ok) { clearDraft('comment'); reload(); }
+      if (ok) { clearDraft(key, 'comment'); reload(); }
       return;
     }
     const found = findItem(id);
@@ -395,7 +506,10 @@ function createPanel({ element, context, foldable, spawn }) {
   }
 
   // The write redrew the panel and carried the sent text over; drop it.
-  function clearDraft(draft) {
+  // By key: the panel may show another PR by the time the write lands.
+  function clearDraft(key, draft) {
+    stash.get(key)?.drafts.delete(draft);
+    if (view.key !== key) return;
     const ta = element().querySelector(`textarea[data-draft="${CSS.escape(draft)}"]`);
     if (ta) ta.value = '';
   }
@@ -466,4 +580,4 @@ function rerenderPrReview(taskId) {
   for (const p of panels) if (p.taskId === taskId) p.render();
 }
 
-export { applyThreadsEvent, clearPrReview, createPanel, loadPrReview, openSpawnedCard, rerenderPrReview, seedThreadCounts, threadChipHtml, unresolvedLabel, unresolvedThreads };
+export { DECISIONS, REASONS as PR_REASONS, applyThreadsEvent, checksHtml, clearPrReview, createPanel, labelHtml, loadPrReview, openSpawnedCard, rerenderPrReview, seedThreadCounts, threadChipHtml, unresolvedLabel, unresolvedThreads };

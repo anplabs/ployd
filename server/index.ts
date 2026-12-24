@@ -2540,9 +2540,12 @@ async function prRoute(req: Request, res: Response): Promise<PrRoute | null> {
 app.get('/api/tasks/:id/pr/conversation', async (req: Request, res: Response) => {
   const ctx = await prRoute(req, res);
   if (!ctx) return;
-  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  const [conv, checks] = await Promise.all([
+    githubReview.fetchConversation(ctx.cwd, ctx.prNumber),
+    githubReview.fetchChecks(ctx.cwd, ctx.prNumber),
+  ]);
   if (githubReview.isFailure(conv)) return res.json({ reason: conv.reason, message: conv.message });
-  res.json(githubReview.withPrompts(conv));
+  res.json({ ...githubReview.withPrompts(conv), checks });
 });
 
 // The writes, shared by the task routes and the repo-wide ones. `resolve` is the
@@ -2607,12 +2610,28 @@ function mountPrWrites(base: string, resolve: PrResolver): void {
     if (!result.ok) return err(res, 502, result.message || 'Could not post the comment');
     res.json({ ok: true });
   });
+
+  // Put one label on the PR or take it off. Only a label the repo already has:
+  // GitHub would otherwise create whatever name it is sent.
+  app.post(`${base}/labels`, async (req: Request, res: Response) => {
+    if (!pluginInstalled('github')) return err(res, 400, 'Install the GitHub plugin first');
+    const { name, on } = req.body || {};
+    if (typeof name !== 'string' || !name || typeof on !== 'boolean') return err(res, 400, 'Name a label, and whether it is on');
+    const ctx = await resolve(req, res);
+    if (!ctx) return;
+    const labels = await githubReview.listLabels(ctx.cwd);
+    if (githubReview.isFailure(labels)) return err(res, 502, labels.message || 'Could not read the labels');
+    if (!labels.some((l) => l.name === name)) return err(res, 404, 'This repository has no such label');
+    const result = await githubReview.setLabel(ctx.cwd, ctx.prNumber, name, on);
+    if (!result.ok) return err(res, 502, result.message || 'GitHub refused the change');
+    res.json({ ok: true });
+  });
 }
 
 mountPrWrites('/api/tasks/:id/pr', taskPr);
 
-// ---------- GitHub plugin: every open PR in a workspace ----------
-// The "Pull requests" list (public/features/pr-list.js). Here the client names
+// ---------- GitHub plugin: every PR in a workspace ----------
+// The pull request panel (public/features/pr-panel.js). Here the client names
 // the PR, so its number is validated and looked up in the workspace's own repo
 // before anything is read or written.
 
@@ -2671,30 +2690,50 @@ const repoPr: PrResolver = async (req, res) => {
 app.get('/api/repos/:id/prs', async (req: Request, res: Response) => {
   const ctx = await repoCheckout(req, res);
   if (!ctx) return;
-  const [prs, counts] = await Promise.all([githubReview.listOpenPrs(ctx.cwd), githubReview.openPrCounts(ctx.cwd)]);
+  const listState = githubReview.parseListState(req.query.state);
+  if (!listState) return err(res, 400, 'state must be open or closed');
+  const [prs, extras, viewer] = await Promise.all([
+    githubReview.listPrs(ctx.cwd, listState),
+    // Threads, checks and review requests only matter while a PR is open.
+    listState === 'open' ? githubReview.openPrExtras(ctx.cwd) : new Map<number, githubReview.PrExtras>(),
+    githubReview.viewerLogin(ctx.cwd),
+  ]);
   if (githubReview.isFailure(prs)) return res.json({ reason: prs.reason, message: prs.message });
   res.json({
-    prs: githubReview.linkPrTasks(prs, linkableTasks(ctx.repo.id)).map((pr) => ({
-      ...pr,
+    viewer,
+    prs: githubReview.linkPrTasks(prs, linkableTasks(ctx.repo.id)).map((pr) => {
+      const more = extras.get(pr.number);
       // This read's count; the sweep's cached one when it has none.
-      unresolved: counts.get(pr.number) ?? (pr.taskId ? prThreads.get(pr.taskId) : undefined),
-    })),
+      return { ...pr, ...more, unresolved: more?.unresolved ?? (pr.taskId ? prThreads.get(pr.taskId) : undefined) };
+    }),
   });
+});
+
+// Every label the repo has, for the panel's label editor.
+app.get('/api/repos/:id/labels', async (req: Request, res: Response) => {
+  const ctx = await repoCheckout(req, res);
+  if (!ctx) return;
+  const labels = await githubReview.listLabels(ctx.cwd);
+  if (githubReview.isFailure(labels)) return err(res, 502, GH_REASONS[labels.reason] || labels.message || 'Could not read the labels');
+  res.json({ labels });
 });
 
 app.get('/api/repos/:id/prs/:number/conversation', async (req: Request, res: Response) => {
   const ctx = await repoPrNumber(req, res);
   if (!ctx) return;
-  const conv = await githubReview.fetchConversation(ctx.cwd, ctx.prNumber);
+  const [conv, checks] = await Promise.all([
+    githubReview.fetchConversation(ctx.cwd, ctx.prNumber),
+    githubReview.fetchChecks(ctx.cwd, ctx.prNumber),
+  ]);
   if (githubReview.isFailure(conv)) {
     // Tell a number that isn't a PR here from a `gh` that can't answer.
     if (!(await lookup(res, ctx.cwd, ctx.prNumber))) return;
     return res.json({ reason: conv.reason, message: conv.message });
   }
-  res.json(githubReview.withPrompts(conv));
+  res.json({ ...githubReview.withPrompts(conv), checks });
 });
 
-// Before "Spawn card": fetch the PR's head branch so the new card can be based
+// Before "Create card": fetch the PR's head branch so the new card can be based
 // on it. The name comes from GitHub, never from the client.
 app.post('/api/repos/:id/prs/:number/fetch-branch', async (req: Request, res: Response) => {
   const ctx = await repoPrNumber(req, res);

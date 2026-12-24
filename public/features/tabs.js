@@ -2,6 +2,7 @@
 import { esc, toast } from '../core/api.js';
 import { $, IS_MAC, icon, isGroomingLive, isLive, isOrchestrationLive, scopedWorktree, state, worktreeById } from '../core/state.js';
 import { groomingsForRepo, orchestrationsForRepo, tasksForRepo } from './filters.js';
+import { syncPrPanel } from './pr-panel.js';
 import { STATUS_LABEL, allSessions, endSession, focusSession, newSession, openNewSessionMenu, restoreSessionTab, sessionIcon, visibleSession } from './terminal.js';
 import { currentLayout } from './theme.js';
 import { enterWorkspace, exitWorkspace, githubAvatarUrl } from './workspaces.js';
@@ -61,7 +62,10 @@ function setPanes(pane) {
   const mount = $('#terminal-mount');
   if (mount) mount.classList.toggle('hidden', tabsOn() && pane !== 'session');
 }
-const applyPanes = () => setPanes(activePane());
+const applyPanes = () => {
+  setPanes(activePane());
+  syncPrPanel(); // the pull request panel follows the project in front
+};
 
 // Brings the terminal forward before there is a session tab to select. A pane
 // has to be measured against a live box (see createPane), and the spawn that

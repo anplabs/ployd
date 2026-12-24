@@ -708,7 +708,7 @@ export function init() {
 
 
 export {
-  STATUS_LABEL, allSessions, applyTerminalEvent, availableKinds, customAgents, endSession, focusSession,
+  STATUS_LABEL, allSessions, applyTerminalEvent, availableKinds, customAgents, endSession, fitTerminal, focusSession,
   loadTerminalSessions, newSession, openNewSessionMenu, openSession, openTaskTerminal, openTerminalAt,
   reorderSessions, restoreSessionTab, sessionIcon, sessionKindIcon, sessionsForRepo, syncTerminalHost,
   toggleTerminalPanel, visibleSession,

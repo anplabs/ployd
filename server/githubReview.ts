@@ -24,10 +24,37 @@ import * as github from './github';
 
 // ---------- shapes ----------
 
+export interface PrLabel {
+  name: string;
+  color: string;          // six hex digits, no '#'; '' when GitHub sent anything else
+}
+
+// One reviewer's latest say on the PR.
+export interface PrVerdict {
+  author: string;
+  state: string;          // APPROVED | CHANGES_REQUESTED | DISMISSED
+}
+
+// One CI check, reduced to what the panel shows.
+export interface PrCheckRun {
+  name: string;
+  status: ChecksState;
+  url: string;
+}
+export type ChecksState = 'passing' | 'pending' | 'failing';
+
 export interface PrHeader {
   number: number;
   url: string;
   title: string;
+  body: string;
+  labels: PrLabel[];
+  assignees: string[];
+  verdicts: PrVerdict[];
+  createdAt: string;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
   state: string;          // open | closed | merged
   isDraft: boolean;
   author: string;
@@ -45,13 +72,24 @@ export interface OpenPr {
   author: string;
   headRefName: string;
   baseRefName: string;
+  state: string;          // open | closed | merged
   isDraft: boolean;
+  labels: PrLabel[];
+  assignees: string[];
   reviewDecision: string;
   updatedAt: string;
   isCrossRepository: boolean;
   taskId?: string;
   unresolved?: number;
+  checks?: ChecksState;   // absent: no CI, or unknown
+  reviewers?: string[];   // users whose review is requested; absent: unknown
 }
+
+// What the list's second query adds to a row. Any part of it may be unknown.
+export type PrExtras = Pick<OpenPr, 'unresolved' | 'checks' | 'reviewers'>;
+
+// The list's two halves, as on GitHub: "closed" includes the merged ones.
+export type PrListState = 'open' | 'closed';
 
 export interface ReviewComment {
   id: string;
@@ -145,14 +183,16 @@ const UNRESOLVE_MUTATION = `mutation($threadId: ID!) {
   unresolveReviewThread(input: { threadId: $threadId }) { thread { id isResolved } }
 }`;
 
-const PR_VIEW_FIELDS = 'number,url,title,state,isDraft,author,baseRefName,headRefName,reviewDecision,isCrossRepository,comments,reviews';
+const PR_VIEW_FIELDS = 'number,url,title,state,isDraft,author,baseRefName,headRefName,reviewDecision,isCrossRepository,body,labels,assignees,createdAt,additions,deletions,changedFiles,comments,reviews';
 
-const PR_LIST_FIELDS = 'number,title,author,headRefName,baseRefName,isDraft,reviewDecision,updatedAt,url,isCrossRepository';
+const PR_LIST_FIELDS = 'number,title,state,author,labels,assignees,headRefName,baseRefName,isDraft,reviewDecision,updatedAt,url,isCrossRepository';
 const PR_LIST_LIMIT = 100;
 
-// The unresolved counts of the same PRs `gh pr list` returns (newest first), in
-// one call. Only each PR's first 100 threads: past that the count is unknown.
-const OPEN_COUNTS_QUERY = `query($owner: String!, $name: String!) {
+// What `gh pr list` can't say cheaply about the same open PRs (newest first), in
+// one call: unresolved threads (only each PR's first 100: past that the count is
+// unknown), the CI verdict of the head commit, and whose review is requested.
+// Kept apart from the list so a token that can't read one of these still lists.
+const OPEN_EXTRAS_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
       nodes {
@@ -161,10 +201,14 @@ const OPEN_COUNTS_QUERY = `query($owner: String!, $name: String!) {
           pageInfo { hasNextPage }
           nodes { isResolved isOutdated }
         }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       }
     }
   }
 }`;
+
+const VIEWER_QUERY = 'query { viewer { login } }';
 
 // ---------- validators ----------
 
@@ -194,6 +238,12 @@ function parsePrNumber(raw: unknown): number | null {
   return n <= 2147483647 ? n : null;
 }
 
+// `?state=` of the PR list → the list to read, or null for anything else.
+function parseListState(raw: unknown): PrListState | null {
+  if (raw === undefined || raw === 'open') return 'open';
+  return raw === 'closed' ? 'closed' : null;
+}
+
 // A branch name that is safe to hand to git and to quote inside a command an
 // agent is told to run. Git itself allows `;`, `$` and backquotes in a ref,
 // and a PR's head branch is someone else's text.
@@ -211,6 +261,30 @@ const login = (a: unknown): string => {
 
 function parseJson(stdout: string): unknown {
   try { return JSON.parse(stdout); } catch { return null; }
+}
+
+const objects = (v: unknown): Record<string, unknown>[] =>
+  (Array.isArray(v) ? v : []).filter((x) => x && typeof x === 'object');
+
+// The color ends up in a style attribute, so anything but six hex digits is dropped.
+function toLabels(v: unknown): PrLabel[] {
+  return objects(v)
+    .map((l) => ({ name: str(l.name), color: /^[0-9a-f]{6}$/i.test(str(l.color)) ? str(l.color).toLowerCase() : '' }))
+    .filter((l) => l.name);
+}
+
+const logins = (v: unknown): string[] => objects(v).map((u) => str(u.login)).filter(Boolean);
+
+// Each reviewer's latest verdict. A plain comment doesn't change one, and a
+// review without a body still counts here (parsePrView drops it from the
+// conversation, where there is nothing to read).
+function toVerdicts(reviews: unknown): PrVerdict[] {
+  const latest = new Map<string, string>();
+  const said = objects(reviews)
+    .filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(str(r.state)))
+    .sort((a, b) => str(a.submittedAt).localeCompare(str(b.submittedAt)));
+  for (const r of said) latest.set(login(r.author), str(r.state));
+  return [...latest].map(([author, state]) => ({ author, state }));
 }
 
 // `gh repo view --json owner,name` → { owner, name }, or null.
@@ -285,6 +359,14 @@ function parsePrView(stdout: string): { pr: PrHeader; comments: IssueComment[]; 
     number: j.number,
     url: str(j.url),
     title: str(j.title),
+    body: str(j.body),
+    labels: toLabels(j.labels),
+    assignees: logins(j.assignees),
+    verdicts: toVerdicts(j.reviews),
+    createdAt: str(j.createdAt),
+    additions: num(j.additions),
+    deletions: num(j.deletions),
+    changedFiles: num(j.changedFiles),
     state: str(j.state).toLowerCase(),
     isDraft: !!j.isDraft,
     author: login(j.author),
@@ -320,26 +402,74 @@ function parseOpenPrs(stdout: string): OpenPr[] | null {
       author: login(p.author),
       headRefName: str(p.headRefName),
       baseRefName: str(p.baseRefName),
+      state: str(p.state).toLowerCase() || 'open',
       isDraft: !!p.isDraft,
+      labels: toLabels(p.labels),
+      assignees: logins(p.assignees),
       reviewDecision: str(p.reviewDecision),
       updatedAt: str(p.updatedAt),
       isCrossRepository: !!p.isCrossRepository,
     }));
 }
 
-// OPEN_COUNTS_QUERY's payload → PR number → unresolved, non-outdated threads.
-// A PR with more threads than one page is left out (unknown, never a guess).
-function parseOpenCounts(stdout: string): Map<number, number> {
-  const out = new Map<number, number>();
-  type Node = { number?: unknown; reviewThreads?: { pageInfo?: { hasNextPage?: unknown }; nodes?: unknown } };
+// StatusState (GraphQL) → our word for it; undefined when there is no CI.
+function rollupState(state: unknown): ChecksState | undefined {
+  if (state === 'SUCCESS') return 'passing';
+  if (state === 'FAILURE' || state === 'ERROR') return 'failing';
+  return state === 'PENDING' || state === 'EXPECTED' ? 'pending' : undefined;
+}
+
+// OPEN_EXTRAS_QUERY's payload → PR number → what it adds to the row. The thread
+// count of a PR with more than one page of them is left out (unknown, never a
+// guess), and so is anything else the answer doesn't carry.
+function parseOpenExtras(stdout: string): Map<number, PrExtras> {
+  const out = new Map<number, PrExtras>();
+  type Node = {
+    number?: unknown;
+    reviewThreads?: { pageInfo?: { hasNextPage?: unknown }; nodes?: unknown };
+    commits?: { nodes?: unknown };
+    reviewRequests?: { nodes?: unknown };
+  };
   const j = parseJson(stdout) as { data?: { repository?: { pullRequests?: { nodes?: unknown } } } } | null;
-  const prs = j?.data?.repository?.pullRequests?.nodes;
-  for (const p of (Array.isArray(prs) ? prs : []) as (Node | null)[]) {
-    const threads = p?.reviewThreads?.nodes;
-    if (typeof p?.number !== 'number' || !Array.isArray(threads) || p.reviewThreads?.pageInfo?.hasNextPage === true) continue;
-    out.set(p.number, threads.filter((t) => t && !t.isResolved && !t.isOutdated).length);
+  for (const p of objects(j?.data?.repository?.pullRequests?.nodes) as Node[]) {
+    if (typeof p.number !== 'number') continue;
+    const extras: PrExtras = {};
+    const threads = p.reviewThreads?.nodes;
+    if (Array.isArray(threads) && p.reviewThreads?.pageInfo?.hasNextPage !== true) {
+      extras.unresolved = threads.filter((t) => t && !t.isResolved && !t.isOutdated).length;
+    }
+    const [head] = objects(p.commits?.nodes) as { commit?: { statusCheckRollup?: { state?: unknown } | null } | null }[];
+    const checks = rollupState(head?.commit?.statusCheckRollup?.state);
+    if (checks) extras.checks = checks;
+    // A requested team has no login here, so it is skipped.
+    if (Array.isArray(p.reviewRequests?.nodes)) {
+      extras.reviewers = logins(objects(p.reviewRequests?.nodes).map((r) => r.requestedReviewer));
+    }
+    out.set(p.number, extras);
   }
   return out;
+}
+
+// `gh pr view --json statusCheckRollup` → the checks, failing ones first; null
+// when unparsable. Check runs and older commit statuses name their fields
+// differently.
+function parseChecks(stdout: string): PrCheckRun[] | null {
+  const j = parseJson(stdout) as { statusCheckRollup?: unknown } | null;
+  if (!j || !Array.isArray(j.statusCheckRollup)) return null;
+  const order: ChecksState[] = ['failing', 'pending', 'passing'];
+  return objects(j.statusCheckRollup)
+    .map((c) => ({
+      name: str(c.name) || str(c.context) || 'check',
+      status: github.summarizeChecks([c]),
+      url: str(c.detailsUrl) || str(c.targetUrl),
+    }))
+    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+}
+
+// `gh label list --json name,color` → labels, or null when unparsable.
+function parseLabels(stdout: string): PrLabel[] | null {
+  const j = parseJson(stdout);
+  return Array.isArray(j) ? toLabels(j) : null;
 }
 
 export interface LinkableTask {
@@ -526,19 +656,60 @@ async function unresolvedCount(cwd: string, prNumber: number): Promise<number | 
   return isFailure(pages) ? null : pages.length;
 }
 
-async function listOpenPrs(cwd: string): Promise<OpenPr[] | Failure> {
-  const res = await github.gh(cwd, ['pr', 'list', '--state', 'open', '--limit', String(PR_LIST_LIMIT), '--json', PR_LIST_FIELDS]);
+async function listPrs(cwd: string, state: PrListState = 'open'): Promise<OpenPr[] | Failure> {
+  const res = await github.gh(cwd, ['pr', 'list', '--state', state, '--limit', String(PR_LIST_LIMIT), '--json', PR_LIST_FIELDS]);
   if (res.err) return { reason: github.classifyError(res), message: res.stderr.trim() || undefined };
   const prs = parseOpenPrs(res.stdout);
   return prs || { reason: 'error', message: 'Could not read the pull requests from gh' };
 }
 
-// Best-effort: an empty map (no counts) when anything goes wrong.
-async function openPrCounts(cwd: string): Promise<Map<number, number>> {
+// Best-effort: an empty map (nothing known) when anything goes wrong.
+async function openPrExtras(cwd: string): Promise<Map<number, PrExtras>> {
   const slug = await repoSlug(cwd);
   if (isFailure(slug)) return new Map();
-  const res = await github.gh(cwd, ['api', 'graphql', '-f', `query=${OPEN_COUNTS_QUERY}`, '-f', `owner=${slug.owner}`, '-f', `name=${slug.name}`]);
-  return res.err ? new Map() : parseOpenCounts(res.stdout);
+  const res = await github.gh(cwd, ['api', 'graphql', '-f', `query=${OPEN_EXTRAS_QUERY}`, '-f', `owner=${slug.owner}`, '-f', `name=${slug.name}`]);
+  // gh exits non-zero on a partial answer too (one field the token can't read),
+  // and still prints the rest.
+  return parseOpenExtras(res.stdout);
+}
+
+// Who `gh` is signed in as, for the "Mine" and "Review requested" filters. ''
+// when unknown. Kept like the slug, so a `gh auth switch` is picked up.
+let viewer: { login: string; at: number } | null = null;
+async function viewerLogin(cwd: string): Promise<string> {
+  if (viewer && Date.now() - viewer.at < SLUG_TTL_MS) return viewer.login;
+  const res = await github.gh(cwd, ['api', 'graphql', '-f', `query=${VIEWER_QUERY}`]);
+  const j = res.err ? null : parseJson(res.stdout) as { data?: { viewer?: { login?: unknown } } } | null;
+  const name = str(j?.data?.viewer?.login);
+  viewer = name ? { login: name, at: Date.now() } : null;
+  return name;
+}
+
+// The PR's CI checks; null = unknown. Read apart from the conversation because
+// some tokens can read a PR but not its checks.
+async function fetchChecks(cwd: string, prNumber: number): Promise<PrCheckRun[] | null> {
+  const res = await github.gh(cwd, ['pr', 'view', String(Math.trunc(prNumber)), '--json', 'statusCheckRollup']);
+  return res.err ? null : parseChecks(res.stdout);
+}
+
+const LABEL_LIMIT = 500;
+async function listLabels(cwd: string): Promise<PrLabel[] | Failure> {
+  const res = await github.gh(cwd, ['label', 'list', '--limit', String(LABEL_LIMIT), '--json', 'name,color']);
+  if (res.err) return { reason: github.classifyError(res), message: res.stderr.trim() || undefined };
+  return parseLabels(res.stdout) || { reason: 'error', message: 'Could not read the labels from gh' };
+}
+
+// Add or remove one label. The REST endpoints rather than `gh pr edit`, whose
+// --add-label splits its value on commas, and a label name may hold one.
+async function setLabel(cwd: string, prNumber: number, name: string, on: boolean): Promise<WriteResult> {
+  const slug = await repoSlug(cwd);
+  if (isFailure(slug)) return { ok: false, ...slug };
+  const url = `repos/${slug.owner}/${slug.name}/issues/${Math.trunc(prNumber)}/labels`;
+  const res = on
+    ? await github.gh(cwd, ['api', '--method', 'POST', url, '--input', '-'], JSON.stringify({ labels: [name] }))
+    : await github.gh(cwd, ['api', '--method', 'DELETE', `${url}/${encodeURIComponent(name)}`]);
+  if (res.err) return { ok: false, reason: github.classifyError(res), message: res.stderr.trim() || undefined };
+  return { ok: true };
 }
 
 // `gh`'s wording for a number that is not a PR of this repo.
@@ -599,12 +770,19 @@ export {
   commentPrompt,
   withPrompts,
   isFailure,
-  listOpenPrs,
-  openPrCounts,
+  listPrs,
+  openPrExtras,
+  viewerLogin,
+  fetchChecks,
+  listLabels,
+  setLabel,
   findPr,
   isMissingPr,
   parseOpenPrs,
-  parseOpenCounts,
+  parseOpenExtras,
+  parseChecks,
+  parseLabels,
+  parseListState,
   linkPrTasks,
   parsePrNumber,
   safeBranch,

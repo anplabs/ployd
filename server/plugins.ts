@@ -69,7 +69,7 @@ const PLUGINS: PluginInfo[] = [
     id: 'github',
     name: 'GitHub',
     description:
-      'Read a card’s pull request conversation in its drawer: review threads, comments and reviews. Reply, resolve, or hand a comment to an agent (resume the card, or spawn a new one). A background check counts unresolved threads on the card and puts it under "Needs you". Uses your existing `gh auth login`; agents never post or resolve on their own.',
+      'A pull request panel next to the board: every PR of the project with its labels, checks and unresolved threads, and filters over them. Open one to read the conversation, reply, resolve, edit labels, or turn a comment into a card. The same conversation shows in a card’s drawer. A background check counts unresolved threads on the card and puts it under "Needs you". Uses your existing `gh auth login`; agents never post or resolve on their own.',
     icon: 'github',
     requiresApiKey: false,
   },

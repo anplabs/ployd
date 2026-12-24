@@ -373,9 +373,76 @@ test('githubReview: parseOpenPrs normalizes rows; counts leave out a PR with mor
   const pr = (number: number, more: boolean) => ({ number, reviewThreads: { pageInfo: { hasNextPage: more }, nodes: [
     { isResolved: false, isOutdated: false }, { isResolved: true, isOutdated: false }, { isResolved: false, isOutdated: true },
   ] } });
-  const counts = githubReview.parseOpenCounts(JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr(7, false), pr(8, true)] } } } }));
-  assert.deepStrictEqual([...counts], [[7, 1]]);
-  assert.strictEqual(githubReview.parseOpenCounts('').size, 0);
+  const counts = githubReview.parseOpenExtras(JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr(7, false), pr(8, true)] } } } }));
+  assert.deepStrictEqual([...counts], [[7, { unresolved: 1 }], [8, {}]]);
+  assert.strictEqual(githubReview.parseOpenExtras('').size, 0);
+});
+
+test('githubReview: list rows carry state, labels and assignees; a bad label color is dropped', () => {
+  const [p] = githubReview.parseOpenPrs(JSON.stringify([{ number: 1, state: 'MERGED', assignees: [{ login: 'bob' }], labels: [
+    { name: 'bug', color: 'D73A4A' }, { name: 'evil', color: 'red;background:url(x)' }, { color: 'ffffff' },
+  ] }]));
+  assert.strictEqual(p.state, 'merged');
+  assert.deepStrictEqual(p.assignees, ['bob']);
+  assert.deepStrictEqual(p.labels, [{ name: 'bug', color: 'd73a4a' }, { name: 'evil', color: '' }]);
+  assert.strictEqual(githubReview.parseListState(undefined), 'open');
+  assert.strictEqual(githubReview.parseListState('closed'), 'closed');
+  assert.strictEqual(githubReview.parseListState('--web'), null);
+});
+
+test('githubReview: extras carry the CI verdict and the requested users, and say nothing when unknown', () => {
+  const node = (number: number, state: string | null, who: unknown[]) => ({ number,
+    commits: { nodes: [{ commit: { statusCheckRollup: state && { state } } }] },
+    reviewRequests: { nodes: who.map((requestedReviewer) => ({ requestedReviewer })) } });
+  const extras = githubReview.parseOpenExtras(JSON.stringify({ data: { repository: { pullRequests: { nodes: [
+    node(1, 'ERROR', [{ login: 'ana' }, {}, null]), node(2, 'PENDING', []), node(3, null, []), null,
+  ] } } } }));
+  assert.deepStrictEqual([...extras], [
+    [1, { checks: 'failing', reviewers: ['ana'] }], [2, { checks: 'pending', reviewers: [] }], [3, { reviewers: [] }],
+  ]);
+});
+
+test('githubReview: checks list failures first; verdicts keep each reviewer\'s latest', () => {
+  const checks = githubReview.parseChecks(JSON.stringify({ statusCheckRollup: [
+    { name: 'Lint', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'https://x/1' },
+    { context: 'legacy', state: 'FAILURE', targetUrl: 'https://x/2' }, { name: 'Test', status: 'IN_PROGRESS' },
+  ] }));
+  assert.deepStrictEqual(checks.map((c: { name: string; status: string }) => [c.name, c.status]), [['legacy', 'failing'], ['Test', 'pending'], ['Lint', 'passing']]);
+  assert.strictEqual(githubReview.parseChecks('{}'), null, 'unknown, not "no checks"');
+  const at = (d: number) => `2026-01-0${d}T00:00:00Z`;
+  const { pr } = githubReview.parsePrView(JSON.stringify({ number: 1, reviews: [
+    { author: { login: 'ana' }, state: 'APPROVED', submittedAt: at(3) }, { author: { login: 'ana' }, state: 'CHANGES_REQUESTED', submittedAt: at(1) },
+    { author: { login: 'ana' }, state: 'COMMENTED', submittedAt: at(4) }, { author: { login: 'leo' }, state: 'COMMENTED', submittedAt: at(1) },
+  ] }));
+  assert.deepStrictEqual(pr.verdicts, [{ author: 'ana', state: 'APPROVED' }]);
+});
+
+test('pr-filters: quick filters, labels, authors and the checkout\'s PR first', async () => {
+  const { EMPTY, applyFilters, facets, isFiltered } = await import('../public/features/pr-filters.js' as string);
+  const L = (...n: string[]) => n.map((name) => ({ name, color: '' }));
+  const prs = [
+    { number: 1, title: 'Fix login', author: 'me', labels: L('bug', 'ui'), headRefName: 'fix', baseRefName: 'main', updatedAt: '1', checks: 'failing', unresolved: 2 },
+    { number: 2, title: 'Docs', author: 'ana', assignees: ['me'], labels: L('docs'), headRefName: 'docs', baseRefName: 'main', updatedAt: '3', reviewers: ['me'] },
+    { number: 3, title: 'Fork', author: 'zed', labels: L('bug'), headRefName: 'fix', baseRefName: 'main', updatedAt: '2', isCrossRepository: true },
+  ];
+  const run = (f: object, o: object = {}) => applyFilters(prs, { ...EMPTY, ...f }, { viewer: 'me', ...o });
+  const ids = (f: object, o?: object) => run(f, o).rows.map((p: { number: number }) => p.number);
+  assert.deepStrictEqual(ids({}), [2, 3, 1], 'recently updated first');
+  assert.deepStrictEqual(ids({}, { branch: 'fix' }), [1, 2, 3], 'this checkout leads; a fork branch of the same name does not');
+  assert.deepStrictEqual(ids({ quick: 'mine' }), [2, 1], 'opened by me or assigned to me');
+  assert.deepStrictEqual(ids({ quick: 'review' }), [2]);
+  assert.deepStrictEqual(ids({ quick: 'unresolved' }), [1]);
+  assert.deepStrictEqual(ids({ quick: 'failing' }), [1]);
+  assert.deepStrictEqual(ids({ quick: 'failing' }, { listState: 'closed' }), [2, 3, 1], 'a filter not on offer is not in force');
+  assert.deepStrictEqual(ids({ labels: ['bug'] }), [3, 1]);
+  assert.deepStrictEqual(ids({ labels: ['bug', 'ui'] }), [1], 'every label must match');
+  assert.deepStrictEqual(ids({ text: '@ana docs' }), [2]);
+  assert.deepStrictEqual(ids({ author: 'zed' }), [3]);
+  assert.deepStrictEqual(ids({ sort: 'oldest' }), [1, 2, 3]);
+  assert.strictEqual(run({ labels: ['bug'] }).counts.mine, 1, 'counts follow the other filters');
+  assert.ok(!('mine' in run({}, { viewer: '' }).counts), 'not offered when gh cannot say who you are');
+  assert.deepStrictEqual(facets(prs).labels.map((l: { name: string; count: number }) => [l.name, l.count]), [['bug', 2], ['docs', 1], ['ui', 1]]);
+  assert.ok(!isFiltered(EMPTY) && isFiltered({ ...EMPTY, author: 'x' }));
 });
 
 test('githubReview: linkPrTasks links by head branch, prefers a resumable card, never links a fork', () => {
@@ -429,6 +496,8 @@ test('routes: the repo-wide PR list and conversation', async () => {
     if (args[0] === 'repo') return ok({ owner: { login: 'o' }, name: 'r' });
     if (args[0] === 'pr' && args[1] === 'view') return ok(VIEW_PAYLOAD);
     if (args[0] === 'pr' && args[1] === 'comment') return ok('');
+    if (args[0] === 'label') return ok([{ name: 'bug', color: 'd73a4a' }, { name: 'a, b/c', color: '5319e7' }]);
+    if (args.includes('--method')) return ok([]);
     if (args.includes('--input')) return ok({ data: {} });
     if (args.some((a) => a.includes('pullRequests('))) return ok({ data: { repository: { pullRequests: { nodes: [{ number: 7, reviewThreads: { pageInfo: {}, nodes: [{ isResolved: false, isOutdated: false }] } }] } } } });
     return ok(THREADS_PAYLOAD);
@@ -443,7 +512,7 @@ test('routes: the repo-wide PR list and conversation', async () => {
     store.db.settings.installedPlugins = [];
     assert.strictEqual((await fetch(base)).status, 400);
     assert.strictEqual((await fetch(`${base}/7/conversation`)).status, 400);
-    for (const p of ['/7/threads/PRRT_open1/reply', '/7/threads/PRRT_open1/resolve', '/7/threads/PRRT_open1/unresolve', '/7/comments', '/7/fetch-branch']) {
+    for (const p of ['/7/threads/PRRT_open1/reply', '/7/threads/PRRT_open1/resolve', '/7/threads/PRRT_open1/unresolve', '/7/comments', '/7/labels', '/7/fetch-branch']) {
       assert.strictEqual((await post(p, { body: 'hi' })).status, 400, p);
     }
     assert.strictEqual(calls.length, 0, 'no gh call while the plugin is not installed');
@@ -481,6 +550,28 @@ test('routes: the repo-wide PR list and conversation', async () => {
     assert.strictEqual((await post('/7/threads/PRRT_open1/resolve')).status, 200);
     assert.strictEqual((await post('/7/threads/PRRT_done/unresolve')).status, 200);
     assert.strictEqual((await post('/7/comments', { body: 'thanks' })).status, 200);
+
+    assert.strictEqual((await fetch(`${base}?state=all`)).status, 400);
+    calls = [];
+    assert.strictEqual((await fetch(`${base}?state=closed`)).status, 200);
+    assert.ok(calls.some((c) => c.args[1] === 'list' && c.args.includes('closed')));
+
+    const { labels } = await (await fetch(`http://127.0.0.1:${port}/api/repos/r-list/labels`)).json();
+    assert.deepStrictEqual(labels.map((l: { name: string }) => l.name), ['bug', 'a, b/c']);
+    calls = [];
+    const wrote = () => calls.filter((c) => c.args.includes('--method'));
+    for (const bad of [{}, { name: 'bug' }, { name: 7, on: true }, { name: '', on: true }]) {
+      assert.strictEqual((await post('/7/labels', bad)).status, 400);
+    }
+    assert.strictEqual((await post('/7/labels', { name: 'made-up', on: true })).status, 404, 'GitHub would create it');
+    assert.strictEqual((await post('/999/labels', { name: 'bug', on: true })).status, 404);
+    assert.strictEqual(wrote().length, 0);
+    assert.strictEqual((await post('/7/labels', { name: 'a, b/c', on: true })).status, 200);
+    assert.strictEqual((await post('/7/labels', { name: 'a, b/c', on: false })).status, 200);
+    const [add, remove] = wrote();
+    assert.deepStrictEqual(add.args, ['api', '--method', 'POST', 'repos/o/r/issues/7/labels', '--input', '-']);
+    assert.deepStrictEqual(JSON.parse(add.input!), { labels: ['a, b/c'] }, 'one label, comma and all');
+    assert.deepStrictEqual(remove.args, ['api', '--method', 'DELETE', 'repos/o/r/issues/7/labels/a%2C%20b%2Fc']);
   } finally {
     store.db.settings.installedPlugins = prev;
     store.db.tasks = store.db.tasks.filter((t: { repoId: string }) => t.repoId !== 'r-list');

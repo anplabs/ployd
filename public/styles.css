@@ -1760,26 +1760,115 @@ a.chip.pr:hover { border-color: currentColor; }
 .prr-empty { font-size: 12px; color: var(--text-dim); }
 .prr-err { font-family: var(--mono); font-size: 11px; white-space: pre-wrap; margin-top: 4px; }
 
-/* GitHub plugin: the workspace's PR list (features/pr-list.js). */
-.modal-box.prl-box { width: min(760px, 94vw); height: 80vh; }
-.prl-head { display: flex; align-items: center; gap: 8px; }
-.prl-head #pr-list-sub { flex: 1; }
-#pr-list-main { display: flex; flex-direction: column; gap: 10px; }
-.prl-rows { list-style: none; margin: 0; padding: 0; }
-.prl-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
-.prl-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 2px 4px; background: none; border: 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.prl-open:hover, .prl-open:focus-visible { background: var(--bg-hover); }
-.prl-title { font-size: 13px; font-weight: 600; word-break: break-word; }
-.prl-num { color: var(--text-dim); font-weight: 400; }
-.prl-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--text-dim); }
-.prl-branches { font-family: var(--mono); font-size: 11px; word-break: break-all; }
-.prl-branches .icon { width: 11px; height: 11px; vertical-align: -1px; }
-.prl-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: none; max-width: 40%; }
-.prl-card { cursor: pointer; }
+/* A GitHub label. --label is its own color; the text is that color pulled
+   towards the theme's, so a pale yellow or a near-black one both stay legible. */
+.gh-label {
+  --label: var(--text-dim);
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0;
+  padding: 1px 8px; border-radius: var(--radius-pill); font: inherit; font-size: 11px; line-height: 1.6;
+  color: color-mix(in srgb, var(--label) 30%, var(--text));
+  background: color-mix(in srgb, var(--label) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--label) 60%, var(--text-dim));
+}
+.gh-label-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--label); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent); flex: none; }
+.gh-label-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-label .icon { width: 11px; height: 11px; }
+button.gh-label { cursor: pointer; }
+button.gh-label:hover { background: color-mix(in srgb, var(--label) 28%, transparent); }
+button.gh-label.on { background: color-mix(in srgb, var(--label) 34%, transparent); border-color: var(--label); font-weight: 600; }
+button.gh-label:focus-visible { outline: none; box-shadow: var(--ring); }
+button.gh-label:disabled { cursor: default; opacity: .6; }
+
+/* The facts above the threads (overviewHtml in features/pr-review.js). */
+.prr-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--text-dim); }
+.prr-facts .prr-path { font-size: 11px; }
+.prr-facts .prr-path .icon { width: 11px; height: 11px; vertical-align: -1px; }
+.prr-add { color: var(--green); }
+.prr-del { color: var(--red); }
+.prr-labels, .prr-verdicts, .prr-label-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.prr-edit-labels {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; font: inherit; font-size: 11px; line-height: 1.6;
+  color: var(--text-dim); background: none; border: 1px dashed var(--border); border-radius: var(--radius-pill); cursor: pointer;
+}
+.prr-edit-labels:hover { color: var(--text); background: var(--bg-hover); }
+.prr-edit-labels:focus-visible { outline: none; box-shadow: var(--ring); }
+.prr-edit-labels .icon { width: 11px; height: 11px; }
+.prr-label-editor { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-hover); font-size: 12px; color: var(--text-dim); max-height: 180px; overflow-y: auto; }
+.prr-checks { display: inline-flex; align-items: center; gap: 5px; }
+.prr-checks .icon { width: 14px; height: 14px; }
+.prr-checks.passing .icon { color: var(--green); }
+.prr-checks.pending .icon { color: var(--conflict); }
+.prr-checks.failing .icon { color: var(--red); }
+.prr-fold > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); padding: 2px 0; }
+.prr-fold > .prr-body { padding: 8px 0 0; }
+.prr-check-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.prr-check-list li { display: flex; align-items: center; gap: 6px; }
+
+/* GitHub plugin: the pull request panel (features/pr-panel.js). A second sheet
+   next to the work area, with its own width and scroll. */
+.pr-panel {
+  position: relative; flex: none; width: var(--pr-panel-w, 400px); max-width: 55vw; min-height: 0; margin-left: 10px;
+  display: flex; flex-direction: column;
+  background: var(--bg-raised); border: 1px solid var(--hairline); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.pr-panel-resize { position: absolute; left: -10px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; touch-action: none; }
+.pr-panel-resize::after { content: ''; position: absolute; left: 4px; top: 24px; bottom: 24px; width: 2px; border-radius: 2px; background: transparent; }
+.pr-panel-resize:hover::after, .pr-panel-resize.dragging::after, .pr-panel-resize:focus-visible::after { background: var(--accent); }
+.pr-panel-resize:focus-visible { outline: none; }
+#workspace-prs[aria-pressed="true"] { background: var(--bg-hover); border-color: var(--card-hover-border); }
+.prl-head { display: flex; align-items: center; gap: 4px; padding: 12px 10px 8px 16px; flex: none; }
+.prl-head h2 { margin: 0; font-size: 14px; font-weight: 650; white-space: nowrap; }
+.prl-head #pr-list-sub { flex: 1; min-width: 0; margin: 0 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prl-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.prl-filters { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 10px; border-bottom: 1px solid var(--hairline); }
+.prl-filter-row { display: flex; align-items: center; gap: 6px; }
+.prl-filter-row input { flex: 1; min-width: 0; font-size: 12.5px; padding: 6px 10px; }
+.prl-filter-row .view-toggle { margin: 0; flex: none; }
+.prl-quick, .prl-active { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.prl-quick .filter-pill { padding: 3px 9px; font: inherit; font-size: 11.5px; }
+.prl-selects .btn { flex: none; min-height: 28px; padding: 3px 10px; font-size: 12px; gap: 5px; }
+.prl-selects .btn .icon { width: 13px; height: 13px; }
+.prl-selects select { flex: 1 1 0; min-width: 0; font-size: 12px; padding-top: 4px; padding-bottom: 4px; min-height: 28px; }
+.prl-active:not(:has(*)) { display: none; }
+.prl-count { font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.prl-clear { background: none; border: 0; padding: 0 2px; font: inherit; font-size: 11.5px; color: var(--text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prl-clear:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-xs); }
+.prl-rows { list-style: none; margin: 0; padding: 6px 8px 12px; flex: 1; min-height: 0; overflow-y: auto; }
+.prl-rows .prr-empty { padding: 12px 8px; }
+.prl-row { padding: 8px 8px 10px; border-bottom: 1px solid var(--hairline); border-radius: var(--radius-xs); }
+.prl-row:last-child { border-bottom: 0; }
+.prl-row:hover { background: var(--bg-hover); }
+.prl-open { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 0; background: none; border: 0; border-radius: var(--radius-xs); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.prl-open:focus-visible, .prl-card:focus-visible { outline: none; box-shadow: var(--ring); }
+.prl-state { flex: none; line-height: 1.3; }
+.prl-state.open { color: var(--green); }
+.prl-state.merged { color: var(--purple); }
+.prl-state.closed { color: var(--red); }
+.prl-state.draft { color: var(--text-dim); }
+.prl-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.prl-title { font-size: 13px; font-weight: 600; line-height: 1.35; word-break: break-word; }
+.prl-meta { font-size: 11.5px; color: var(--text-dim); }
+.prl-branches { font-family: var(--mono); font-size: 10.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prl-branches .icon { width: 10px; height: 10px; vertical-align: -1px; }
+.prl-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 0 25px; }
+.prl-tags .chip { font-size: 11px; padding: 1px 8px; }
+.prl-card { cursor: pointer; font-family: inherit; }
+.chip.prl-here { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+.prl-labels-menu { max-height: 320px; overflow-y: auto; min-width: 220px; }
+.prl-label-item { align-items: center; }
+.prl-check { width: 15px; display: inline-flex; flex: none; }
+.prl-label-n { margin-left: auto; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .pr-review .prr-bar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
 .pr-review .prr-bar .prr-summary { flex: 1; }
-#pr-list-conversation { border-bottom: 0; }
-#pr-list-conversation .prr-content { max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
+#pr-list-conversation { border-bottom: 0; flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 16px; }
+#pr-list-conversation .prr-content { max-height: none; overflow: visible; padding: 0; }
+/* Too narrow for two sheets: the panel floats over the board instead. */
+@media (max-width: 1100px) {
+  main { position: relative; }
+  .pr-panel { position: absolute; z-index: 20; top: 0; right: 10px; bottom: 10px; width: min(420px, calc(100vw - 20px)); max-width: none; margin: 0; box-shadow: var(--shadow-pop); }
+  .pr-panel-resize { display: none; }
+}
 /* The card / list-row badge: something on the PR is waiting on you. */
 .chip.pr-threads-chip { color: var(--conflict); border-color: var(--conflict-soft); font-weight: 600; }
 

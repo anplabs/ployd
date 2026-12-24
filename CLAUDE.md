@@ -50,7 +50,7 @@ static with **no build step** (see Conventions).
 | `server/resources.ts` | Opt-in resource monitor: samples the OS process table and reports what the app and each live agent session cost this machine (see "Resource monitor"). |
 | `server/github.ts` | `gh` CLI integration: read-only lookup of a task's pull request, its merge-safety check, the merge itself, and the `mergeable/<n>` grade label. |
 | `server/reviewer.ts` | Meta-prompt + verdict parser for the **Code Review** stage (see "Code Review" below). |
-| `server/githubReview.ts` | GitHub plugin: a PR's conversation (review threads via `gh api graphql`, conversation comments and review bodies via `gh pr view`), the unresolved-thread count, and the reply / resolve / unresolve / comment writes; also the repo's open-PR list and its task-linking by branch. Pure parsers, the validators and the agent prompts live here too. Takes `(cwd, prNumber)`, never a task, so a PR with no card reuses it (see "GitHub plugin: PR conversations"). |
+| `server/githubReview.ts` | GitHub plugin: a PR's conversation (review threads via `gh api graphql`, conversation comments and review bodies via `gh pr view`), the unresolved-thread count, and the reply / resolve / unresolve / comment / label writes; also the repo's PR list, its checks and labels, and its task-linking by branch. Pure parsers, the validators and the agent prompts live here too. Takes `(cwd, prNumber)`, never a task, so a PR with no card reuses it (see "GitHub plugin: PR conversations"). |
 | `server/pr-threads.ts` | GitHub plugin: the in-memory unresolved-thread count per Validation task, fed by `pr-refresh.ts`'s sweep and broadcast as `pr-threads` on change. |
 | `server/pr-refresh.ts` | Background sweep that keeps validation-column tasks' PR status current (broadcasts a `pr` bus event on change) so a PR merged/closed outside Ployd shows up without opening the task. |
 | `server/bus.ts` | Server-Sent Events fan-out for the live board + timeline. |
@@ -76,8 +76,9 @@ static with **no build step** (see Conventions).
 | `public/features/` | One module per feature (`board.js`, `task-modal.js`, `drawer.js`, `pr.js`, `autonomous.js`, …). A feature change should touch one file here. |
 | `public/features/git-actions.js` | The workspace header's Git button: its uncommitted-files badge, the anchored menu (commit box, Pull, Push, Fetch, Stash, Pop stash) and the ⌘K "Git: …" commands. |
 | `public/features/voice.js` | Voice Input plugin: the mic button on the task composers (records, encodes a 16 kHz WAV, inserts the transcript at the caret) and the plugin's Settings card. |
-| `public/features/pr-list.js` | GitHub plugin: the workspace's "Pull requests" modal (every open PR, filter, and one PR's conversation panel). |
-| `public/features/pr-review.js` | GitHub plugin: the conversation panel (threads, comments, Reply / Resolve / Fix with agent / Spawn card, the Comment composer) as `createPanel`, the drawer's "Pull request" section, plus the unresolved-thread counts the card chip, list row and sidebar read. |
+| `public/features/pr-panel.js` | GitHub plugin: the pull request panel docked right of the work area (`#pr-panel`): the PR list, its filter controls, and one PR's conversation (see "The pull request panel"). |
+| `public/features/pr-filters.js` | GitHub plugin: what the panel's filters and sorts mean. Pure functions with no DOM and no imports, so the tests load it directly. |
+| `public/features/pr-review.js` | GitHub plugin: the conversation panel (PR facts, labels, checks, threads, comments, Reply / Resolve / Fix with agent / Create card, the Comment composer) as `createPanel`, the drawer's "Pull request" section, plus the unresolved-thread counts the card chip, list row and sidebar read. |
 | `public/features/skills.js` | The `/` menu in the task composers (New Task, Home, both follow-up boxes): lists the checkout's skills at the caret and types `/name ` into the prompt. |
 | `public/features/home.js` | The Super View's front door: the centered New-Task composer and the recent-tasks list (see "Home: the Super View's composer"). The workspace grid below them stays in `workspaces.js`. |
 | `public/features/worktrees.js` | The board's checkout scope: the header's switcher (repo root or a worktree), the worktree bar (branch, PR, Sync / Restack / Open PR / Remove), the New Worktree dialog, and "New stacked task". |
@@ -1278,13 +1279,14 @@ request conversation into its drawer and keeps a count of unresolved review thre
 on the card. It uses the user's `gh auth login`. Nothing is stored and no token is used.
 
 - **The click-only rule.** Agents never post to GitHub or resolve threads on their
-  own. Every reply, resolve, unresolve and comment comes from the user's click in the
-  drawer or the PR list. The prompts this feature hands to an agent (built in
+  own. Every reply, resolve, unresolve, comment and label change comes from the user's
+  click in the drawer or the PR panel. The prompts this feature hands to an agent (built in
   `githubReview.threadPrompt` / `commentPrompt`, never in the UI) end with "Do not
   reply to or resolve the thread on GitHub; the user does that from Ployd." Keep
   that line, and never give an agent these routes or `gh` rights to post.
 - **Lookup, not proxy.** The task routes (`GET /api/tasks/:id/pr/conversation`,
-  `POST …/pr/threads/:threadId/reply|resolve|unresolve`, `POST …/pr/comments`)
+  `POST …/pr/threads/:threadId/reply|resolve|unresolve`, `POST …/pr/comments`,
+  `POST …/pr/labels`)
   answer 400 while the plugin is not installed. They resolve the PR on the server
   (`prForTask`); on these routes a client never sends a PR number. A `threadId` must match
   `^[A-Za-z0-9_=-]+$` **and** appear in a fresh read of this task's PR, or the
@@ -1302,7 +1304,7 @@ on the card. It uses the user's `gh auth login`. Nothing is stored and no token 
   threads and sit in **Needs you** for them.
 - **Agent actions.** **Fix with agent** sends the thread's `prompts.followup` as a
   follow-up (`POST /api/tasks/:id/dispatch`). It shows only when the card has a
-  session and is not running. **Spawn card** opens New Task prefilled with
+  session and is not running. **Create card** opens New Task prefilled with
   `prompts.task`, on the PR's head branch, with the "open a PR" add-on turned off
   (the prompt pushes to the PR branch itself). A head branch that isn't local can't
   be picked as a base, so the board says so instead. Nothing is created until the
@@ -1316,20 +1318,43 @@ on the card. It uses the user's `gh auth login`. Nothing is stored and no token 
   call. A Validation card with a count above 0 shows a chip and sits in the
   sidebar's **Needs you** until the count reaches 0. Opening the card does not
   clear it.
+- **Labels.** `POST …/labels` takes `{ name, on }` for one label. The name must be a
+  label the repo already has (a fresh `gh label list`), or the route answers 404:
+  GitHub would create any name it is sent. The write uses the REST endpoints, not
+  `gh pr edit --add-label`, which splits a name on its commas.
+- **Checks** are read in their own `gh` call (`fetchChecks`), because some tokens can
+  read a PR but not its checks. `null` means unknown, never "no checks".
 - **Remote text is escaped.** Every body, path, hunk and login is rendered through
   `esc()` with `white-space: pre-wrap`. There is no markdown renderer on purpose.
+  A label color reaches a `style` attribute, so anything but six hex digits is dropped.
 
-### Every open PR in a workspace
+### The pull request panel
 
-The workspace "…" menu's **Pull requests** item (and ⌘K "Open Pull Requests")
-lists all open PRs of the repo, teammates' included (`public/features/pr-list.js`).
+The workspace header's **PRs** button (and ⌘K "Toggle Pull Requests") opens a panel
+docked on the right (`public/features/pr-panel.js`). It lists all PRs of the repo,
+teammates' included. It sits next to the board, not over it, so you can answer a review
+while cards move. Below 1100px it floats over the board.
 
-- **The list.** `GET /api/repos/:id/prs` runs `gh pr list --state open --limit 100`
-  plus one GraphQL query for the unresolved counts (a PR with more than 100 threads
-  falls back to the sweep's cached count, or shows none). `linkPrTasks` adds
-  `taskId` when a non-archived task of the repo has that head branch, preferring a
-  resumable card with its own checkout. A PR from a fork is never linked: the same
-  branch name there is not the card's branch.
+- **It follows the project in front.** `applyPanes()` calls `syncPrPanel()` on every
+  view change. On a terminal tab the panel shows the project of that session. On Home it
+  is hidden. The PR of the branch checked out in front (the open worktree, or the repo
+  root) leads the list and carries a "This checkout" chip.
+- **The list.** `GET /api/repos/:id/prs?state=open|closed` runs `gh pr list --limit 100`.
+  "Closed" includes merged PRs. For open PRs, one GraphQL query adds the unresolved
+  count, the CI verdict and the requested reviewers. It is best-effort: a part it cannot
+  read is left out of the row, never guessed (a PR with more than 100 threads falls back
+  to the sweep's cached count). `viewer` is the `gh` login behind "Mine" and "Review
+  requested". `linkPrTasks` adds `taskId` when a non-archived task of the repo has that
+  head branch, preferring a resumable card with its own checkout. A PR from a fork is
+  never linked: the same branch name there is not the card's branch.
+- **Filters** run in the browser (`pr-filters.js`): text, quick filters with counts
+  (All, Mine, Review requested, Unresolved, Failing), labels (a PR must carry all of
+  them), author and sort. A click on a row's label also filters by it.
+- **Per-device preferences.** `ployd.prPanel` (open, width) and `ployd.prFilters` (per
+  repo, without the text) live in `localStorage`, never in `db.json`.
+- **Drafts.** Text you typed and did not send is kept per PR while the page is open, so
+  a tab switch does not lose it. The panel refreshes after 90 s while visible, but never
+  while you type or have focus in the conversation.
 - **The conversation.** The same panel as the drawer, over
   `/api/repos/:id/prs/:number/…`. Here the client names the PR, so `:number` must be
   a positive integer that `gh pr view` finds in that repo, and a `threadId` must be
@@ -1337,7 +1362,7 @@ lists all open PRs of the repo, teammates' included (`public/features/pr-list.js
   (`mountPrWrites`).
 - **Fix with agent** shows only for a linked card with a session that is not running
   and does not share a workspace checkout.
-- **Spawn card** first calls `POST …/:number/fetch-branch`, which fetches the head
+- **Create card** first calls `POST …/:number/fetch-branch`, which fetches the head
   branch from origin as a local branch (fast-forward only, never for a fork), so the
   new card can be based on a teammate's branch.
 - **Forks and odd names.** For a fork PR, or a head branch name that is not safe in

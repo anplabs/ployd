@@ -9,7 +9,7 @@ import { openLinearModal } from './linear.js';
 import { boardViewMode, toggleBoardViewMode } from './list-view.js';
 import { openMemoryModal } from './memory.js';
 import { openOrchestrateModal } from './orchestrate.js';
-import { openPrList } from './pr-list.js';
+import { togglePrPanel } from './pr-panel.js';
 import { openRepoSettingsModal } from './repo-settings.js';
 import { openReposModal } from './repos-modal.js';
 import { scriptCommands } from './scripts.js';
@@ -97,7 +97,7 @@ function paletteCommands() {
         { label: `Reveal in ${state.desktop.fileManager || 'file manager'}`, hint: 'Show the checkout in your file manager', icon: 'folder-open', run: () => revealPath(state.view.repoId, scopePath()) },
         { label: defaultEditor() ? `Open in ${defaultEditor().label}` : 'Open in IDE', hint: 'Open the checkout in your editor', icon: 'code', run: () => openInIde(state.view.repoId, scopePath() || null, $('#workspace-more')) },
         ...(pluginInstalled('github')
-          ? [{ label: 'Open Pull Requests', hint: 'Every open PR in this repo', icon: 'github', run: () => openPrList(state.view.repoId) }]
+          ? [{ label: 'Toggle Pull Requests', hint: 'The panel with this repo’s PRs, comments and labels', icon: 'git-pull-request', run: () => togglePrPanel() }]
           : []),
         { label: 'Project Memory', hint: 'Notes every agent reads for this repo', icon: 'brain', run: () => openMemoryModal(state.view.repoId) },
         { label: 'Workspace Details', hint: 'Path, branch and live worktrees', icon: 'info', run: () => openWorkspacePopover() },
