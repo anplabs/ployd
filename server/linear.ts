@@ -40,7 +40,7 @@ const MY_ISSUES_QUERY = `
   query PloydMyIssues($first: Int!) {
     viewer {
       assignedIssues(first: $first) {
-        nodes { id identifier title url updatedAt state { name } }
+        nodes { id identifier title url branchName updatedAt state { name } }
       }
     }
   }`;
@@ -52,6 +52,7 @@ const ISSUE_FIELDS = `
   title
   description
   url
+  branchName
   state { name }
   comments(first: ${MAX_COMMENTS}) {
     nodes { body createdAt user { name } }
@@ -147,6 +148,7 @@ function parseIssueList(payload: unknown): LinearIssueSummary[] {
       identifier: typeof n.identifier === 'string' ? n.identifier : '',
       title: typeof n.title === 'string' ? n.title : '',
       url: typeof n.url === 'string' ? n.url : '',
+      branchName: typeof n.branchName === 'string' ? n.branchName : '',
       state: n.state && typeof n.state.name === 'string' ? n.state.name : '',
       updatedAt: typeof n.updatedAt === 'string' ? n.updatedAt : null,
     });
@@ -182,6 +184,7 @@ function parseIssue(payload: unknown): LinearIssue | null {
     title: typeof raw.title === 'string' ? raw.title : '',
     description: typeof raw.description === 'string' ? raw.description : '',
     url: typeof raw.url === 'string' ? raw.url : '',
+    branchName: typeof raw.branchName === 'string' ? raw.branchName.trim() : '',
     state: raw.state && typeof (raw.state as { name?: unknown }).name === 'string'
       ? (raw.state as { name: string }).name : '',
     comments,
@@ -213,6 +216,17 @@ function briefFromIssue(issue: LinearIssue): string {
   return lines.join('\n');
 }
 
+// Pure helper: `base`, or `base-2`, `base-3`, … when it is already in `taken`
+// (which the result is added to). An issue groomed into several tasks, or
+// imported twice, needs one branch per task. Linear links a branch by the issue
+// identifier inside its name, so the suffixed ones still link.
+function uniqueBranch(base: string, taken: Set<string>): string {
+  let name = base;
+  for (let n = 2; taken.has(name); n += 1) name = `${base}-${n}`;
+  taken.add(name);
+  return name;
+}
+
 // The current viewer's assigned issues, for the browse list.
 async function listMyIssues(): Promise<IssuesResult> {
   if (!token()) return { ok: false, reason: 'no-token' };
@@ -240,4 +254,4 @@ async function getIssue(idOrIdentifier: string): Promise<IssueResult> {
   return { ok: true, issue };
 }
 
-export { listMyIssues, getIssue, parseIssue, parseIssueList, briefFromIssue };
+export { listMyIssues, getIssue, parseIssue, parseIssueList, briefFromIssue, uniqueBranch };

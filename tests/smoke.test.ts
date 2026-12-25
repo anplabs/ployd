@@ -694,7 +694,7 @@ test('linear: parseIssueList normalizes, sorts by updatedAt desc, and handles ju
         assignedIssues: {
           nodes: [
             { id: 'u1', identifier: 'ABC-1', title: 'Older', url: 'https://l/ABC-1', updatedAt: '2026-07-01T00:00:00Z', state: { name: 'Todo' } },
-            { id: 'u2', identifier: 'ABC-2', title: 'Newer', url: 'https://l/ABC-2', updatedAt: '2026-07-10T00:00:00Z', state: { name: 'In Progress' } },
+            { id: 'u2', identifier: 'ABC-2', title: 'Newer', url: 'https://l/ABC-2', branchName: 'ada/abc-2-newer', updatedAt: '2026-07-10T00:00:00Z', state: { name: 'In Progress' } },
             { title: 'no id — dropped' },
           ],
         },
@@ -702,8 +702,8 @@ test('linear: parseIssueList normalizes, sorts by updatedAt desc, and handles ju
     },
   };
   assert.deepStrictEqual(linear.parseIssueList(payload), [
-    { id: 'u2', identifier: 'ABC-2', title: 'Newer', url: 'https://l/ABC-2', state: 'In Progress', updatedAt: '2026-07-10T00:00:00Z' },
-    { id: 'u1', identifier: 'ABC-1', title: 'Older', url: 'https://l/ABC-1', state: 'Todo', updatedAt: '2026-07-01T00:00:00Z' },
+    { id: 'u2', identifier: 'ABC-2', title: 'Newer', url: 'https://l/ABC-2', branchName: 'ada/abc-2-newer', state: 'In Progress', updatedAt: '2026-07-10T00:00:00Z' },
+    { id: 'u1', identifier: 'ABC-1', title: 'Older', url: 'https://l/ABC-1', branchName: '', state: 'Todo', updatedAt: '2026-07-01T00:00:00Z' },
   ]);
 
   // Empty / malformed payloads yield [] (never a throw or a partial row).
@@ -719,7 +719,7 @@ test('linear: parseIssue reads both the issue and issues.nodes shapes; briefFrom
   const byId = {
     data: {
       issue: {
-        identifier: 'ENG-42', title: 'Fix the thing', description: 'It is broken.', url: 'https://l/ENG-42',
+        identifier: 'ENG-42', title: 'Fix the thing', description: 'It is broken.', url: 'https://l/ENG-42', branchName: 'ada/eng-42-fix-the-thing',
         state: { name: 'Todo' },
         comments: { nodes: [
           { body: 'Repro here', createdAt: '2026-07-02T00:00:00Z', user: { name: 'Ada' } },
@@ -730,7 +730,7 @@ test('linear: parseIssue reads both the issue and issues.nodes shapes; briefFrom
   };
   const issue = linear.parseIssue(byId);
   assert.deepStrictEqual(issue, {
-    identifier: 'ENG-42', title: 'Fix the thing', description: 'It is broken.', url: 'https://l/ENG-42',
+    identifier: 'ENG-42', title: 'Fix the thing', description: 'It is broken.', url: 'https://l/ENG-42', branchName: 'ada/eng-42-fix-the-thing',
     state: 'Todo',
     comments: [{ body: 'Repro here', author: 'Ada', createdAt: '2026-07-02T00:00:00Z' }],
   });

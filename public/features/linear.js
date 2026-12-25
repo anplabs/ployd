@@ -13,6 +13,26 @@ import { currentWorkspaceRepoId } from './workspaces.js';
 const linearConfigured = () => !!state.settings.linearConfigured;
 let linearSelectedId = null; // the Linear UUID picked from the browse list, if any
 
+// What to do once the issue is groomed: 'work' starts the tasks, 'groom' leaves
+// them on the board. The last choice is remembered on this device.
+const MODE_KEY = 'ployd.linearMode';
+const BRANCH_PLACEHOLDER = 'Linear\'s branch name for the issue';
+const linearMode = () => ($('#linear-mode-work').checked ? 'work' : 'groom');
+
+function setLinearMode(mode) {
+  $('#linear-mode-work').checked = mode === 'work';
+  $('#linear-mode-groom').checked = mode !== 'work';
+  renderLinearMode();
+}
+
+function renderLinearMode() {
+  const work = linearMode() === 'work';
+  $('#linear-mode-hint').textContent = work
+    ? 'The tasks start by themselves, each on its own branch with a pull request at the end.'
+    : 'The tasks wait on the board until you run them.';
+  $('#linear-submit-label').textContent = work ? 'Groom & work' : 'Groom it';
+}
+
 function refreshLinearRepoSelect() {
   const sel = $('#linear-repo');
   if (!sel) return;
@@ -33,6 +53,8 @@ function openLinearModal() {
   const last = loadLastUsed();
   $('#linear-issue-id').value = '';
   $('#linear-branch').value = '';
+  $('#linear-branch').placeholder = BRANCH_PLACEHOLDER;
+  setLinearMode(localStorage.getItem(MODE_KEY));
   $('#linear-model').value = last.model || 'default';
   if (currentWorkspaceRepoId()) $('#linear-repo').value = currentWorkspaceRepoId();
   else if (last.repoId && state.repos.some((r) => r.id === last.repoId)) $('#linear-repo').value = last.repoId;
@@ -54,7 +76,7 @@ async function loadLinearIssues() {
       return;
     }
     list.innerHTML = issues.map((i) => `
-        <button type="button" class="linear-issue" data-id="${esc(i.id)}" data-identifier="${esc(i.identifier)}">
+        <button type="button" class="linear-issue" data-id="${esc(i.id)}" data-identifier="${esc(i.identifier)}" data-branch="${esc(i.branchName || '')}">
           <span class="linear-issue-id">${esc(i.identifier)}</span>
           <span class="linear-issue-title">${esc(i.title)}</span>
           ${i.state ? `<span class="chip">${esc(i.state)}</span>` : ''}
@@ -73,7 +95,9 @@ async function submitLinear() {
   try {
     const grooming = await api('POST', '/api/linear/briefs', {
       issueId, repoId, model: $('#linear-model').value, branchName: $('#linear-branch').value.trim(),
+      startTasks: linearMode() === 'work',
     });
+    localStorage.setItem(MODE_KEY, linearMode());
     state.groomings.set(grooming.id, grooming);
     $('#modal-linear').classList.add('hidden');
     renderBoard();
@@ -92,21 +116,21 @@ export function init() {
     if (!btn) return;
     linearSelectedId = btn.dataset.id;
     $('#linear-issue-id').value = btn.dataset.identifier;
-    // Suggest the issue's own identifier as the branch name unless the user
-    // already typed a custom one.
-    if (!$('#linear-branch').value.trim()) {
-      $('#linear-branch').value = btn.dataset.identifier.toLowerCase();
-    }
+    // An empty field means "Linear's branch name", which the server applies, so
+    // show it as the placeholder. A name the user typed stays.
+    $('#linear-branch').placeholder = btn.dataset.branch || BRANCH_PLACEHOLDER;
     for (const el of $('#linear-issue-list').querySelectorAll('.linear-issue')) el.classList.remove('selected');
     btn.classList.add('selected');
   });
   $('#linear-issue-id').addEventListener('input', () => {
     linearSelectedId = null;
+    $('#linear-branch').placeholder = BRANCH_PLACEHOLDER;
     for (const el of $('#linear-issue-list').querySelectorAll('.linear-issue')) el.classList.remove('selected');
   });
 
   $('#btn-linear').addEventListener('click', openLinearModal);
   $('#linear-cancel').addEventListener('click', () => $('#modal-linear').classList.add('hidden'));
+  for (const el of document.querySelectorAll('input[name="linear-mode"]')) el.addEventListener('change', renderLinearMode);
   $('#linear-submit').addEventListener('click', submitLinear);
   $('#linear-refresh').addEventListener('click', loadLinearIssues);
   $('#linear-issue-id').addEventListener('keydown', (e) => {

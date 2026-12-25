@@ -61,6 +61,8 @@ static with **no build step** (see Conventions).
 | `server/permissions.ts` | In-memory registry of pending tool-approval prompts (see "Interactive permissions"). |
 | `server/permission-mcp.js` | **Stays plain JS.** Standalone MCP stdio bridge `claude` spawns to ask before running a tool — kept JS so it runs without a TS loader in both dev and the packaged app. `tsc` copies it into `dist/` untouched (`allowJs`). |
 | `server/groomer.ts` | Meta-prompt + result parser for "Brief an Idea" (see "Grooming" below). |
+| `server/linear.ts` | Linear plugin: reads issues over Linear's GraphQL API and turns one into a grooming brief (see "Linear import"). |
+| `server/autoStart.ts` | Starts the tasks of a "Groom & work" import (`task.autoStart`) as slots free up (see "Linear import"). |
 | `server/orchestrator.ts` | Meta-prompt + turn-status parser for the orchestrator (see "Goal Orchestration"). |
 | `server/orchestrator-engine.ts` | Orchestrator engine: watches the bus and resumes a waiting orchestrator session when its worker tasks land. |
 | `server/sessionNotify.ts` | Session notices: when a task an interactive agent created from a terminal session lands, types one sanitized `[ployd] task …` line into that session (see "Terminal sessions"). Owns the line, its sanitizer, the per-session queue and the delivery guards. |
@@ -1466,6 +1468,27 @@ and **resumes** the same session (`runner.groom` with a `resumePrompt` → `clau
 --resume`), which then finishes (or, rarely, asks again). An `awaiting` card survives a
 server restart (the claude session is resumable); `POST /api/groomings/:id/run`
 re-grooms from scratch, discarding the pending questions.
+
+## Linear import: "From Linear"
+
+The `linear` plugin imports an issue as a grooming card (`POST /api/linear/briefs`).
+The card and every task it creates keep `linearIssue`, which the cards, the list view
+and the drawer show as a link to the issue (`linearChipHtml` in `cards.js`).
+
+- **Groom & work, or just groom.** The dialog sends `startTasks`. With it on, the
+  tasks land in `ready` with `task.autoStart`, and `server/autoStart.ts` dispatches
+  each one when a session slot is free and its stack parent has finished. It leaves
+  a repo alone while Autonomous Mode drives it. The flag is one-shot: any dispatch or
+  any status change by the user clears it, so a stopped run never restarts by itself.
+  It survives a restart. Raw session output kept as a prompt goes to `backlog` instead.
+- **Linear's branch name.** The worktree branch is the issue's `branchName` from the
+  API, which follows the format set in Linear. A name typed in the dialog wins, and
+  both win over the workspace's `branchTemplate`. When the issue becomes several tasks,
+  or the name is already used by a card, a number is added (`linear.uniqueBranch`).
+- **Pull request format.** For a task with `linearIssue`, the "Create a Pull Request"
+  add-on asks for the identifier in the title and `Fixes [ID](url)` in the body. One of
+  several tasks (`linearIssue.partial`) uses `Part of`, so its merge does not close the
+  issue. Ployd itself writes nothing to Linear.
 
 ## Goal Orchestration: "Orchestrate a Goal"
 

@@ -374,8 +374,12 @@ export interface Grooming {
   target: GroomingTarget;
   // Origin pointer when the idea was imported from a Linear issue.
   linearIssue?: { identifier: string; url: string };
+  // "Groom & work": the spawned tasks start on their own (Task.autoStart)
+  // instead of waiting for the user. Set only by the Linear import.
+  startTasks?: boolean;
   // Suggested worktree branch, applied only when exactly one task is spawned
-  // (branch names must be unique across tasks).
+  // (branch names must be unique across tasks). A Linear import is the
+  // exception: every task gets it, numbered from the second one on.
   branchName: string | null;
   status: GroomingStatus;
   sessionId: string | null;
@@ -490,8 +494,13 @@ export interface Task {
   // The grooming card that spawned this task, so the two can link to each other.
   groomingId?: string;
   // Origin pointer for tasks imported from a Linear issue, so the drawer can
-  // link back to it. Present only on the Linear import path.
-  linearIssue?: { identifier: string; url: string };
+  // link back to it. Present only on the Linear import path. `partial` marks one
+  // of several tasks from the same issue, whose PR must not close the issue.
+  linearIssue?: { identifier: string; url: string; partial?: boolean };
+  // Start this `ready` task without a click, once a slot is free and the card it
+  // is stacked on has finished (server/autoStart.ts). Cleared by any dispatch and
+  // by any status change the user makes.
+  autoStart?: boolean;
   // Origin pointer for tasks imported from a repo spec file, so the drawer can
   // show where the prompt came from. Present only on the repo-specs import path.
   specOrigin?: { path: string };
@@ -823,6 +832,8 @@ export interface LinearIssueSummary {
   identifier: string;
   title: string;
   url: string;
+  // The Git branch name Linear suggests (its "Copy git branch name").
+  branchName: string;
   state: string;
   updatedAt: string | null;
 }
@@ -841,6 +852,9 @@ export interface LinearIssue {
   title: string;
   description: string;
   url: string;
+  // The Git branch name Linear suggests, in the format the workspace and the
+  // user chose in Linear's settings. '' when the API did not return one.
+  branchName: string;
   state: string;
   comments: LinearIssueComment[];
 }

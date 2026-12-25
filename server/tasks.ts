@@ -159,6 +159,11 @@ export function createTask(input: CreateTaskInput, origin?: { sessionId: string;
   return task;
 }
 
+// Tasks whose checkout is being prepared. The runner only knows a task once its
+// process exists, so without this a click on Run while auto start is creating the
+// worktree would create it twice and fail the card.
+const starting = new Set<string>();
+
 // Materialize the task's worktree lazily (on first dispatch) then spawn the run.
 // A `message` on a task that already has a session resumes it as a follow-up
 // (`claude --resume`); otherwise the framed task prompt runs fresh. The runner
@@ -172,7 +177,13 @@ export async function dispatchTask(task: Task, message?: string | null): Promise
   // as a WorktreeError (409) the callers answer without failing the card.
   const busy = worktrees.busyReason(task, runner.isRunning);
   if (busy) throw new worktrees.WorktreeError(409, busy);
-  await worktrees.prepareCheckout(task, framing.slugify(task.title));
+  if (starting.has(task.id)) throw new worktrees.WorktreeError(409, 'Task is already starting');
+  starting.add(task.id);
+  try {
+    await worktrees.prepareCheckout(task, framing.slugify(task.title));
+  } finally {
+    starting.delete(task.id);
+  }
   const followUp = message ? String(message) : null;
   if (followUp && task.sessionId) {
     runner.dispatch(task, framing.frameFollowUp(task, followUp), { resume: true });

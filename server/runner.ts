@@ -937,6 +937,8 @@ function dispatch(task: Task, prompt: string, { resume = false }: { resume?: boo
   // code review. (A code-review run doesn't go through dispatch, so its own
   // verdict is never cleared by this.)
   task.codeReview = null;
+  // One-shot: however this run was started, it must not start again by itself.
+  delete task.autoStart;
   task.runCount = (task.runCount || 0) + 1;
   task.activeSubagents = 0;
   emitTask(task);
@@ -1147,7 +1149,7 @@ function groom(
       if (!specs && succeeded && resultText.trim()) {
         // Session finished but we couldn't parse a structured spec — keep the
         // full text as one task prompt so nothing is lost (never auto-ready).
-        specs = [{ title: grooming.title, prompt: resultText.trim(), ready: false, complexity: 'standard', stackedOn: null }];
+        specs = [{ title: grooming.title, prompt: resultText.trim(), ready: false, complexity: 'standard', stackedOn: null, unstructured: true }];
         record(grooming, { type: 'proc', text: 'Kept unstructured output as a single task prompt' });
       }
       if (specs) {

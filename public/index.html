@@ -857,7 +857,7 @@
     <div class="modal-box">
       <h2><span class="i" data-icon="linear"></span>Create Task from Linear</h2>
       <p class="muted">Pick a project, then paste a Linear issue ID or choose one of your assigned
-        issues. Ployd pulls the issue and grooms it into a well-formed task in <strong>Ready</strong>.</p>
+        issues. Ployd pulls the issue and grooms it into one or more well-formed tasks.</p>
       <div id="linear-unconfigured" class="linear-note hidden">
         No Linear API key yet — add one in
         <button type="button" class="linkish" id="linear-open-settings">Settings</button>
@@ -874,8 +874,8 @@
         <label>Issue ID
           <input id="linear-issue-id" placeholder="e.g. ABC-123" autocomplete="off" />
         </label>
-        <label>Branch name <span class="field-hint">— defaults to the issue's own identifier</span>
-          <input id="linear-branch" type="text" placeholder="e.g. abc-123" />
+        <label>Branch name <span class="field-hint">— empty uses the name Linear suggests</span>
+          <input id="linear-branch" type="text" placeholder="Linear's branch name for the issue" />
         </label>
         <div class="linear-browse">
           <div class="linear-browse-head">
@@ -883,6 +883,14 @@
             <button type="button" class="btn ghost" id="linear-refresh" title="Refresh"><span class="i" data-icon="rotate-cw"></span></button>
           </div>
           <div id="linear-issue-list" class="linear-issue-list"></div>
+        </div>
+        <div class="linear-mode" role="radiogroup" aria-labelledby="linear-mode-label" aria-describedby="linear-mode-hint">
+          <span id="linear-mode-label">When you import it</span>
+          <div class="seg">
+            <label class="seg-opt"><input type="radio" name="linear-mode" id="linear-mode-work" value="work" />Groom &amp; work</label>
+            <label class="seg-opt"><input type="radio" name="linear-mode" id="linear-mode-groom" value="groom" checked />Just groom</label>
+          </div>
+          <span id="linear-mode-hint" class="field-hint"></span>
         </div>
         <label>Model <span class="field-hint">— used for the grooming session</span>
           <select id="linear-model">
@@ -895,7 +903,7 @@
       </div>
       <div class="modal-actions">
         <button class="btn ghost" id="linear-cancel">Cancel</button>
-        <button class="btn primary" id="linear-submit">Groom it <span class="i" data-icon="sparkles"></span></button>
+        <button class="btn primary" id="linear-submit"><span id="linear-submit-label">Groom it</span> <span class="i" data-icon="sparkles"></span></button>
       </div>
     </div>
   </div>

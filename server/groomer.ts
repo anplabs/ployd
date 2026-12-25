@@ -43,6 +43,9 @@ export interface GroomSpec {
   // builds on, or null when it stands alone. The spawned task is stacked on
   // that task (task.stackedOn): it waits for it and is cut from its branch.
   stackedOn: number | null;
+  // Set by the runner when no spec could be parsed and the session's raw text was
+  // kept as the prompt. Such a task is never started without a human.
+  unstructured?: boolean;
 }
 
 // One clarifying question the grooming session asks back when the idea is too

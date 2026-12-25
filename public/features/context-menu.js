@@ -1,7 +1,7 @@
 /* Ployd — context-menu. No build step: native ES module. */
 import { agentBadge, api, esc, fmtTokens, hasPermissionBridge, mdInline, mdToHtml, modelClass, toast, tokensOnly, totalTokens } from '../core/api.js';
 import { $, codeReviewTrigger, icon, isGroomingLive, isLive, isOrchestrationLive, state } from '../core/state.js';
-import { GRADE_MEANINGS, GROOMING_TARGET_LABEL, orchestrationTaskLinksHtml } from './cards.js';
+import { GRADE_MEANINGS, groomingTargetChipHtml, linearChipHtml, orchestrationTaskLinksHtml } from './cards.js';
 import { openDrawer } from './drawer.js';
 import { groomingCoreActions, orchestrationCoreActions, taskContextMenuActions, taskCoreActions } from './permissions.js';
 import { prChipHtml, refreshPr, repoBranchChipHtml } from './pr.js';
@@ -89,9 +89,7 @@ function renderDrawerHead(t) {
   // Only Claude asks before an unapproved tool, so the "asks" chip is Claude-only.
   if (t.promptPermissions && hasPermissionBridge(t)) meta.push(`<span class="chip" title="Asks you to approve otherwise-denied tools">${icon('shield')} asks</span>`);
   if (codeReviewTrigger() === 'always' || (codeReviewTrigger() === 'task' && t.autoCodeReview)) meta.push(`<span class="chip addon-chip" title="A fresh reviewer grades this branch in Code Review when the run finishes (needs an open PR)">${icon('search')} grades on finish</span>`);
-  if (t.linearIssue && t.linearIssue.identifier) {
-    meta.push(`<a class="chip linear-chip" href="${esc(t.linearIssue.url)}" target="_blank" rel="noopener" title="Open in Linear">${icon('linear')} ${esc(t.linearIssue.identifier)}</a>`);
-  }
+  meta.push(linearChipHtml(t));
   if (t.specOrigin && t.specOrigin.path) {
     meta.push(`<span class="chip spec-chip" title="${esc(t.specOrigin.path)}">${icon('folder')} ${esc(t.specOrigin.path.split('/').pop())}</span>`);
   }
@@ -234,11 +232,9 @@ function renderGroomingDrawerHead(g) {
     `<span class="chip repo">${esc(g.repoName)}</span>`,
     `<span class="chip model">${esc(g.resolvedModel || g.model)}</span>`,
     `<span class="chip groom-status groom-status-${esc(g.status)}">${esc(statusLabel)}</span>`,
-    `<span class="chip" title="Where spawned tasks land">${esc(GROOMING_TARGET_LABEL[g.target] || 'to backlog')}</span>`,
+    groomingTargetChipHtml(g),
   ];
-  if (g.linearIssue && g.linearIssue.identifier) {
-    meta.push(`<a class="chip linear-chip" href="${esc(g.linearIssue.url)}" target="_blank" rel="noopener" title="Open in Linear">${icon('linear')} ${esc(g.linearIssue.identifier)}</a>`);
-  }
+  meta.push(linearChipHtml(g));
   if (g.costUsd > 0) meta.push(`<span class="chip cost">$${g.costUsd.toFixed(2)} total</span>`);
   if (g.numTurns != null) meta.push(`<span class="chip">${g.numTurns} turns</span>`);
   $('#drawer-meta').innerHTML = meta.join('');

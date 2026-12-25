@@ -2180,14 +2180,14 @@ button.gh-label:disabled { cursor: default; opacity: .6; }
   border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 2px;
   background: var(--bg-card); transition: opacity .15s;
 }
-.task-box .seg-opt {
+.task-box .seg-opt, .linear-mode .seg-opt {
   position: relative;
   display: inline-flex; flex-direction: row; align-items: center;
   padding: 3px 11px; border-radius: var(--radius-pill); font-size: 11.5px;
   color: var(--text-dim); cursor: pointer; white-space: nowrap;
 }
-.task-box .seg-opt input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
-.task-box .seg-opt:has(input:checked) { background: var(--accent-soft); color: var(--text); }
+.task-box .seg-opt input, .linear-mode .seg-opt input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+.task-box .seg-opt:has(input:checked), .linear-mode .seg-opt:has(input:checked) { background: var(--accent-soft); color: var(--text); }
 /* Ready-vs-draft is meaningless until the PR add-on is on, so it stays out of
    the row entirely rather than sitting there dimmed. */
 .pr-mode-disabled { display: none; }
@@ -2819,8 +2819,12 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .linear-issue-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linear-settings-actions { justify-content: flex-start; }
 .linear-settings-actions .btn { flex: none; }
+#linear-config:not(.hidden) { display: flex; flex-direction: column; gap: 14px; }
+.linear-mode { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.linear-mode .seg-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chip.auto-start-chip { color: var(--accent); border-color: var(--accent-soft); }
 .chip.linear-chip { color: var(--accent); text-decoration: none; }
-.chip.linear-chip:hover { border-color: var(--accent); }
+a.chip.linear-chip:hover { border-color: var(--accent); }
 
 /* ── repo specs import ── */
 .specs-box { width: min(760px, 96vw); }
